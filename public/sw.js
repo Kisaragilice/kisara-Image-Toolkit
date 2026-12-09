@@ -1,6 +1,6 @@
-/* global self, caches, fetch */
+/* global self, caches, fetch, URL */
 
-const CACHE_NAME = 'pixora-shell-v3'
+const CACHE_NAME = 'pixora-shell-v4'
 const CORE_ASSETS = ['./', './index.html', './logo.svg', './favicon.svg', './manifest.webmanifest']
 
 self.addEventListener('install', (event) => {
@@ -15,6 +15,10 @@ self.addEventListener('activate', (event) => {
 
 self.addEventListener('fetch', (event) => {
   if (event.request.method !== 'GET' || !event.request.url.startsWith(self.location.origin)) return
+
+  // API responses contain temporary job data and must never be cached.
+  const url = new URL(event.request.url)
+  if (url.pathname.startsWith('/api/')) return
 
   if (event.request.mode === 'navigate' || event.request.destination === 'document') {
     event.respondWith(

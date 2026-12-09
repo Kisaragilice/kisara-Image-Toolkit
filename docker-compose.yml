@@ -1,0 +1,121 @@
+name: pixora
+
+services:
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+
+  backend:
+    build:
+      context: ./backend
+    restart: unless-stopped
+    environment:
+      REDIS_URL: ${REDIS_URL:-redis://redis:6379/0}
+      DATA_DIR: /data
+      MAX_UPLOAD_MB: ${MAX_UPLOAD_MB:-25}
+      MAX_IMAGE_PIXELS: ${MAX_IMAGE_PIXELS:-50000000}
+      MAX_IMAGE_SIDE: ${MAX_IMAGE_SIDE:-12000}
+      MAX_QUEUE_JOBS: ${MAX_QUEUE_JOBS:-40}
+      JOB_TTL_SECONDS: ${JOB_TTL_SECONDS:-1800}
+      CLEANUP_INTERVAL_SECONDS: ${CLEANUP_INTERVAL_SECONDS:-60}
+      CPU_JOB_TIMEOUT_SECONDS: ${CPU_JOB_TIMEOUT_SECONDS:-600}
+      GPU_JOB_TIMEOUT_SECONDS: ${GPU_JOB_TIMEOUT_SECONDS:-3600}
+      CORS_ORIGINS: ${CORS_ORIGINS:-}
+      REALESRGAN_MODELS_DIR: /models
+      REALESRGAN_MODEL: ${REALESRGAN_MODEL:-realesrgan-x4plus}
+      REALESRGAN_TILE: ${REALESRGAN_TILE:-256}
+      REALESRGAN_THREADS: ${REALESRGAN_THREADS:-2:2:2}
+      UPSCALER_DEVICE: ${UPSCALER_DEVICE:-auto}
+      UPSCALER_CPU_FALLBACK: ${UPSCALER_CPU_FALLBACK:-true}
+      UPSCALER_MAX_INPUT_PIXELS: ${UPSCALER_MAX_INPUT_PIXELS:-16000000}
+      UPSCALER_MAX_INPUT_SIDE: ${UPSCALER_MAX_INPUT_SIDE:-4096}
+    volumes:
+      - pixora_data:/data
+      - realesrgan_models:/models:ro
+    depends_on:
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=3).read()"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+
+  worker-cpu:
+    build:
+      context: ./backend
+    restart: unless-stopped
+    command: ["/app/docker/worker-cpu.sh"]
+    healthcheck:
+      disable: true
+    environment:
+      REDIS_URL: ${REDIS_URL:-redis://redis:6379/0}
+      DATA_DIR: /data
+      MAX_IMAGE_PIXELS: ${MAX_IMAGE_PIXELS:-50000000}
+      MAX_IMAGE_SIDE: ${MAX_IMAGE_SIDE:-12000}
+      JOB_TTL_SECONDS: ${JOB_TTL_SECONDS:-1800}
+      CPU_JOB_TIMEOUT_SECONDS: ${CPU_JOB_TIMEOUT_SECONDS:-600}
+    volumes:
+      - pixora_data:/data
+    depends_on:
+      redis:
+        condition: service_healthy
+
+  worker-gpu:
+    build:
+      context: ./backend
+    restart: unless-stopped
+    command: ["/app/docker/worker-gpu.sh"]
+    healthcheck:
+      disable: true
+    environment:
+      REDIS_URL: ${REDIS_URL:-redis://redis:6379/0}
+      DATA_DIR: /data
+      JOB_TTL_SECONDS: ${JOB_TTL_SECONDS:-1800}
+      GPU_JOB_TIMEOUT_SECONDS: ${GPU_JOB_TIMEOUT_SECONDS:-3600}
+      REALESRGAN_MODELS_DIR: /models
+      REALESRGAN_MODEL: ${REALESRGAN_MODEL:-realesrgan-x4plus}
+      REALESRGAN_TILE: ${REALESRGAN_TILE:-256}
+      REALESRGAN_THREADS: ${REALESRGAN_THREADS:-2:2:2}
+      UPSCALER_DEVICE: ${UPSCALER_DEVICE:-auto}
+      UPSCALER_CPU_FALLBACK: ${UPSCALER_CPU_FALLBACK:-true}
+      UPSCALER_MAX_INPUT_PIXELS: ${UPSCALER_MAX_INPUT_PIXELS:-16000000}
+      UPSCALER_MAX_INPUT_SIDE: ${UPSCALER_MAX_INPUT_SIDE:-4096}
+      NVIDIA_VISIBLE_DEVICES: all
+      NVIDIA_DRIVER_CAPABILITIES: all
+    volumes:
+      - pixora_data:/data
+      - realesrgan_models:/models
+    depends_on:
+      redis:
+        condition: service_healthy
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+
+  frontend:
+    build:
+      context: .
+      args:
+        VITE_API_BASE_URL: /api
+    restart: unless-stopped
+    ports:
+      - "${APP_PORT:-8080}:80"
+    depends_on:
+      backend:
+        condition: service_healthy
+
+volumes:
+  pixora_data:
+  realesrgan_models:

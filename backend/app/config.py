@@ -1,0 +1,107 @@
+"""Environment-driven configuration for the Pixora backend.
+
+All values have safe defaults so the API can start without a .env file in
+development. Docker Compose passes the values from .env.
+"""
+
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass, field
+from functools import lru_cache
+from pathlib import Path
+
+
+def _env_bool(name: str, default: bool) -> bool:
+    value = os.getenv(name)
+    if value is None:
+        return default
+    return value.strip().lower() in {"1", "true", "yes", "on"}
+
+
+def _env_int(name: str, default: int) -> int:
+    try:
+        return int(os.getenv(name, str(default)))
+    except (TypeError, ValueError):
+        return default
+
+
+def _env_float(name: str, default: float) -> float:
+    try:
+        return float(os.getenv(name, str(default)))
+    except (TypeError, ValueError):
+        return default
+
+
+@dataclass(frozen=True)
+class Settings:
+    app_name: str = "Pixora API"
+    version: str = "1.0.0"
+    redis_url: str = "redis://127.0.0.1:6379/0"
+    data_dir: Path = Path("/data")
+    max_upload_bytes: int = 25 * 1024 * 1024
+    max_image_pixels: int = 50_000_000
+    max_image_side: int = 12_000
+    max_queue_jobs: int = 40
+    job_ttl_seconds: int = 1800
+    cleanup_interval_seconds: int = 60
+    cpu_job_timeout: int = 600
+    gpu_job_timeout: int = 3600
+    cors_origins: tuple[str, ...] = field(default_factory=tuple)
+
+    upscaler_binary: Path = Path("/opt/realesrgan/realesrgan-ncnn-vulkan")
+    upscaler_models_dir: Path = Path("/models")
+    upscaler_model: str = "realesrgan-x4plus"
+    upscaler_tile: int = 256
+    upscaler_threads: str = "2:2:2"
+    upscaler_device: str = "auto"
+    upscaler_cpu_fallback: bool = True
+    upscaler_max_input_pixels: int = 16_000_000
+    upscaler_max_input_side: int = 4096
+
+    @property
+    def upload_dir(self) -> Path:
+        return self.data_dir / "uploads"
+
+    @property
+    def result_dir(self) -> Path:
+        return self.data_dir / "results"
+
+    def ensure_directories(self) -> None:
+        self.upload_dir.mkdir(parents=True, exist_ok=True)
+        self.result_dir.mkdir(parents=True, exist_ok=True)
+
+
+@lru_cache(maxsize=1)
+def get_settings() -> Settings:
+    origins = tuple(
+        origin.strip()
+        for origin in os.getenv("CORS_ORIGINS", "").split(",")
+        if origin.strip()
+    )
+    return Settings(
+        app_name=os.getenv("APP_NAME", "Pixora API"),
+        version=os.getenv("APP_VERSION", "1.0.0"),
+        redis_url=os.getenv("REDIS_URL", "redis://127.0.0.1:6379/0"),
+        data_dir=Path(os.getenv("DATA_DIR", "/data")),
+        max_upload_bytes=_env_int("MAX_UPLOAD_MB", 25) * 1024 * 1024,
+        max_image_pixels=_env_int("MAX_IMAGE_PIXELS", 50_000_000),
+        max_image_side=_env_int("MAX_IMAGE_SIDE", 12_000),
+        max_queue_jobs=_env_int("MAX_QUEUE_JOBS", 40),
+        job_ttl_seconds=_env_int("JOB_TTL_SECONDS", 1800),
+        cleanup_interval_seconds=_env_int("CLEANUP_INTERVAL_SECONDS", 60),
+        cpu_job_timeout=_env_int("CPU_JOB_TIMEOUT_SECONDS", 600),
+        gpu_job_timeout=_env_int("GPU_JOB_TIMEOUT_SECONDS", 3600),
+        cors_origins=origins,
+        upscaler_binary=Path(
+            os.getenv("REALESRGAN_BINARY", "/opt/realesrgan/realesrgan-ncnn-vulkan")
+        ),
+        upscaler_models_dir=Path(os.getenv("REALESRGAN_MODELS_DIR", "/models")),
+        upscaler_model=os.getenv("REALESRGAN_MODEL", "realesrgan-x4plus"),
+        upscaler_tile=_env_int("REALESRGAN_TILE", 256),
+        upscaler_threads=os.getenv("REALESRGAN_THREADS", "2:2:2"),
+        upscaler_device=os.getenv("UPSCALER_DEVICE", "auto").strip().lower(),
+        upscaler_cpu_fallback=_env_bool("UPSCALER_CPU_FALLBACK", True),
+        upscaler_max_input_pixels=_env_int("UPSCALER_MAX_INPUT_PIXELS", 16_000_000),
+        upscaler_max_input_side=_env_int("UPSCALER_MAX_INPUT_SIDE", 4096),
+    )

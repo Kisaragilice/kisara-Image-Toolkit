@@ -1,0 +1,10 @@
+fastapi==0.115.6
+uvicorn[standard]==0.34.0
+python-multipart==0.0.20
+redis==5.2.1
+rq==2.1.0
+pydantic==2.10.5
+Pillow==11.1.0
+pillow-avif-plugin==1.4.6
+opencv-python-headless==4.10.0.84
+numpy==2.1.3

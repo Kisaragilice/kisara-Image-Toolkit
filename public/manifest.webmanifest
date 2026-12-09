@@ -1,7 +1,7 @@
 {
-  "name": "Pixora — Free image tools. No uploads.",
+  "name": "Pixora — Self-hosted image toolkit",
   "short_name": "Pixora",
-  "description": "Private, local-first image tools that run in your browser.",
+  "description": "Browser editing plus self-hosted OpenCV and Real-ESRGAN processing.",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",

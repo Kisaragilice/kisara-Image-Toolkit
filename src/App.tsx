@@ -28,6 +28,23 @@ import { ML_MODEL_SIZE_LABEL, removeBackgroundWithModel } from './lib/ml-backgro
 import { createPixoraProject, openPixoraProject } from './lib/project'
 import { getSmartOptimizeSettings } from './lib/smart-optimize'
 import { useI18n } from './lib/i18n'
+import {
+  cancelServerJob,
+  createServerJob,
+  downloadJobResult,
+  fetchHealth,
+  waitForJob,
+  type Health,
+  type ServerJobState,
+} from './lib/api'
+import {
+  browserBaseSettings,
+  buildServerOptions,
+  defaultServerOptions,
+  isGpuTool,
+  isServerTool,
+  type ServerToolOptions,
+} from './lib/server-tools'
 
 type IconName =
   | 'arrow'
@@ -60,6 +77,9 @@ type IconName =
   | 'twitter'
   | 'youtube'
   | 'discord'
+  | 'cpu'
+  | 'gpu'
+  | 'moon'
 
 type Tool = { id: string; label: string; icon: IconName; section: string }
 type UploadedImage = {
@@ -72,6 +92,19 @@ type UploadedImage = {
 type BatchStatus = 'queued' | 'processing' | 'success' | 'failed' | 'cancelled'
 type BatchItem = { id: string; name: string; status: BatchStatus; error?: string }
 type CropHandle = 'nw' | 'n' | 'ne' | 'e' | 'se' | 's' | 'sw' | 'w'
+type ServerPhase = 'idle' | 'queued' | 'processing' | 'success' | 'error' | 'cancelled'
+type ServerResult = {
+  blob: Blob
+  url: string
+  jobId: string
+  width: number
+  height: number
+  mime: string
+  filename: string
+  engine?: string
+  device?: string
+  elapsedMs?: number
+}
 
 const tools: Tool[] = [
   { id: 'compress', label: 'Compress', icon: 'spark', section: 'Core' },
@@ -81,6 +114,11 @@ const tools: Tool[] = [
   { id: 'crop', label: 'Crop', icon: 'grid', section: 'Core' },
   { id: 'rotate', label: 'Rotate & flip', icon: 'refresh', section: 'Edit' },
   { id: 'adjust', label: 'Adjust', icon: 'sun', section: 'Edit' },
+  { id: 'grayscale', label: 'Grayscale', icon: 'image', section: 'Server CPU' },
+  { id: 'equalize', label: 'Histogram equalize', icon: 'chart', section: 'Server CPU' },
+  { id: 'denoise', label: 'Denoise', icon: 'shield', section: 'Server CPU' },
+  { id: 'threshold', label: 'Threshold', icon: 'compare', section: 'Server CPU' },
+  { id: 'sharpen', label: 'Sharpen', icon: 'spark', section: 'Server CPU' },
   { id: 'metadata', label: 'Metadata / EXIF', icon: 'lock', section: 'Advanced' },
   { id: 'base64', label: 'Image → Base64', icon: 'code', section: 'Advanced' },
   { id: 'base64-image', label: 'Base64 → Image', icon: 'image', section: 'Advanced' },
@@ -99,6 +137,7 @@ const tools: Tool[] = [
   { id: 'discord', label: 'Discord icon', icon: 'discord', section: 'Social / Web' },
   { id: 'github-preview', label: 'GitHub social preview', icon: 'github', section: 'Social / Web' },
   { id: 'og-image', label: 'Open Graph image', icon: 'globe', section: 'Social / Web' },
+  { id: 'ai-upscale', label: 'AI Upscaler', icon: 'gpu', section: 'AI' },
   { id: 'remove-background', label: 'Remove background', icon: 'wand', section: 'AI' },
   { id: 'export', label: 'Export', icon: 'download', section: 'Export' },
 ]
@@ -106,9 +145,10 @@ const tools: Tool[] = [
 const sectionMeta: Record<string, { icon: IconName; description: string }> = {
   Core: { icon: 'expand', description: 'prepareFiles' },
   Edit: { icon: 'sun', description: 'tunePixels' },
+  'Server CPU': { icon: 'cpu', description: 'serverCpuTools' },
   Advanced: { icon: 'layers', description: 'inspectConvert' },
   'Social / Web': { icon: 'globe', description: 'publishSizes' },
-  AI: { icon: 'wand', description: 'onDeviceTools' },
+  AI: { icon: 'gpu', description: 'gpuTools' },
   Export: { icon: 'download', description: 'saveResult' },
 }
 
@@ -221,6 +261,9 @@ function Icon({ name, size = 18 }: { name: IconName; size?: number }) {
     instagram: <><rect x="4" y="4" width="16" height="16" rx="4" /><circle cx="12" cy="12" r="3.5" /><circle cx="17.2" cy="6.8" r=".7" fill="currentColor" stroke="none" /></>,
     twitter: <path d="M20 7.2c-.6.3-1.3.5-2 .6a3.5 3.5 0 0 0-6 2.4v.8A8.6 8.6 0 0 1 4 7s-2 4 2 6a4.3 4.3 0 0 1-2-.6c0 2 1.4 3.4 3.5 3.8A3.5 3.5 0 0 1 5 17c2 1.3 4.4 1.8 6.8 1.2 5.8-1.5 8.4-7 8.2-11z" />,
     discord: <><path d="M7 7.5A14 14 0 0 1 12 6a14 14 0 0 1 5 1.5 16 16 0 0 1 2 9.5 14 14 0 0 1-4 2l-1-1.5a8 8 0 0 0 2-1M5 17a14 14 0 0 0 4 2l1-1.5a8 8 0 0 1-2-1" /><circle cx="9" cy="12" r="1" /><circle cx="15" cy="12" r="1" /></>,
+    cpu: <><rect x="7" y="7" width="10" height="10" rx="1" /><path d="M9 3v4M15 3v4M9 17v4M15 17v4M3 9h4M3 15h4M17 9h4M17 15h4" /><rect x="10" y="10" width="4" height="4" rx=".5" /></>,
+    gpu: <><rect x="3" y="6" width="18" height="12" rx="2" /><circle cx="10" cy="12" r="2.5" /><path d="M16 10h2M16 14h2M7 6V4M12 6V4M17 6V4M7 18v2M12 18v2M17 18v2" /></>,
+    moon: <path d="M20 15.2A8.5 8.5 0 0 1 8.8 4 8.5 8.5 0 1 0 20 15.2z" />,
   }
   return <svg {...common}>{paths[name]}</svg>
 }
@@ -235,6 +278,35 @@ function Logo({ compact = false }: { compact?: boolean }) {
 function LanguageSwitcher() {
   const { language, setLanguage, t } = useI18n()
   return <label className="language-switcher"><span>{t('language')}</span><select value={language} onChange={(event) => setLanguage(event.target.value as 'en' | 'tr')} aria-label={t('language')}><option value="en">{t('english')}</option><option value="tr">{t('turkish')}</option></select></label>
+}
+
+type Theme = 'dark' | 'light'
+
+function readTheme(): Theme {
+  if (typeof window === 'undefined') return 'dark'
+  const stored = window.localStorage.getItem('pixora-theme')
+  if (stored === 'light' || stored === 'dark') return stored
+  return window.matchMedia?.('(prefers-color-scheme: light)').matches ? 'light' : 'dark'
+}
+
+function ThemeSwitcher() {
+  const [theme, setTheme] = useState<Theme>(readTheme)
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme
+    window.localStorage.setItem('pixora-theme', theme)
+    document.querySelector('meta[name="theme-color"]')?.setAttribute('content', theme === 'light' ? '#f4f4ef' : '#0d0d0f')
+  }, [theme])
+
+  return <button
+    className="icon-button theme-switcher"
+    type="button"
+    aria-label={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
+    title={theme === 'dark' ? 'Light mode' : 'Dark mode'}
+    onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}
+  >
+    <Icon name={theme === 'dark' ? 'sun' : 'moon'} size={16} />
+  </button>
 }
 
 function App() {
@@ -265,8 +337,22 @@ function App() {
   const [base64Data, setBase64Data] = useState('')
   const [pickedColor, setPickedColor] = useState('#b8f34a')
   const [projectName, setProjectName] = useState('untitled-project')
+  const [serverBase, setServerBase] = useState<{ imageId: string; blob: Blob } | null>(null)
+  const [serverResult, setServerResult] = useState<ServerResult | null>(null)
+  const [serverPhase, setServerPhase] = useState<ServerPhase>('idle')
+  const [serverProgress, setServerProgress] = useState(0)
+  const [serverStage, setServerStage] = useState('')
+  const [serverError, setServerError] = useState('')
+  const [serverHealth, setServerHealth] = useState<Health | null>(null)
+  const [serverHealthError, setServerHealthError] = useState('')
+  const [serverOptions, setServerOptions] = useState<ServerToolOptions>(defaultServerOptions)
+  const [upscaleNonce, setUpscaleNonce] = useState(0)
   const batchController = useRef<AbortController | null>(null)
   const processedUrlRef = useRef<string | null>(null)
+  const serverResultRef = useRef<ServerResult | null>(null)
+  const serverJobIdRef = useRef<string | null>(null)
+  const serverAbortRef = useRef<AbortController | null>(null)
+  const lastAiNonceRef = useRef(0)
   const imagesRef = useRef<UploadedImage[]>([])
   const fileInput = useRef<HTMLInputElement>(null)
   const projectInput = useRef<HTMLInputElement>(null)
@@ -293,20 +379,34 @@ function App() {
     setAnalysis(null)
     setBase64Data('')
     setPickedColor('#b8f34a')
+    serverAbortRef.current?.abort()
+    serverJobIdRef.current = null
+    setServerBase(null)
+    setServerPhase('idle')
+    setServerProgress(0)
+    setServerStage('')
+    setServerError('')
+    if (serverResultRef.current) {
+      URL.revokeObjectURL(serverResultRef.current.url)
+      serverResultRef.current = null
+    }
+    setServerResult(null)
   }, [activeImage?.id])
 
   useEffect(() => {
     if (!activeImage || settingsImageId !== activeImage.id || !settings.width || !settings.height) return
     let cancelled = false
+    const serverMode = isServerTool(activeTool)
     setIsProcessing(true)
     setProcessingError('')
     setMlProgress(settings.backgroundRemoval.mode === 'ml' ? 0 : 1)
     setMlStage(settings.backgroundRemoval.mode === 'ml' ? 'Preparing local model' : '')
-    const renderSettings = settings.backgroundRemoval.mode === 'ml'
-      ? { ...settings, outputFormat: 'image/png' as const, backgroundRemoval: { ...settings.backgroundRemoval, enabled: false } }
-      : settings
+    const baseSettings = serverMode ? browserBaseSettings(settings) : settings
+    const renderSettings = !serverMode && baseSettings.backgroundRemoval.mode === 'ml'
+      ? { ...baseSettings, outputFormat: 'image/png' as const, backgroundRemoval: { ...baseSettings.backgroundRemoval, enabled: false } }
+      : baseSettings
     const renderTask = renderImage(activeImage.url, activeImage.file.type, renderSettings)
-      .then((blob) => settings.backgroundRemoval.enabled && settings.backgroundRemoval.mode === 'ml'
+      .then((blob) => !serverMode && baseSettings.backgroundRemoval.enabled && baseSettings.backgroundRemoval.mode === 'ml'
         ? removeBackgroundWithModel(blob, (progress, stage) => {
           if (!cancelled) {
             setMlProgress(progress)
@@ -322,6 +422,7 @@ function App() {
         processedUrlRef.current = nextUrl
         setProcessedUrl(nextUrl)
         setOutputBlob(blob)
+        if (serverMode) setServerBase({ imageId: activeImage.id, blob })
         setIsProcessing(false)
       })
       .catch((reason: unknown) => {
@@ -332,7 +433,7 @@ function App() {
         setMlStage('')
       })
     return () => { cancelled = true }
-  }, [activeImage, settings, settingsImageId])
+  }, [activeImage, activeTool, settings, settingsImageId])
 
   useEffect(() => {
     if (!activeImage || !['colors', 'palette', 'histogram'].includes(activeTool)) return
@@ -356,8 +457,154 @@ function App() {
     return () => { cancelled = true }
   }, [activeTool, outputBlob])
 
+  useEffect(() => {
+    const controller = new AbortController()
+    let active = true
+    const refresh = () => {
+      fetchHealth(controller.signal)
+        .then((health) => {
+          if (!active) return
+          setServerHealth(health)
+          setServerHealthError('')
+        })
+        .catch((reason: unknown) => {
+          if (!active || controller.signal.aborted) return
+          setServerHealth(null)
+          setServerHealthError(reason instanceof Error ? reason.message : 'Server is unreachable.')
+        })
+    }
+    refresh()
+    const timer = window.setInterval(refresh, 30_000)
+    return () => {
+      active = false
+      window.clearInterval(timer)
+      controller.abort()
+    }
+  }, [])
+
+  useEffect(() => {
+    serverAbortRef.current?.abort()
+    serverJobIdRef.current = null
+    setServerPhase('idle')
+    setServerProgress(0)
+    setServerStage('')
+    setServerError('')
+    if (serverResultRef.current) {
+      URL.revokeObjectURL(serverResultRef.current.url)
+      serverResultRef.current = null
+    }
+    setServerResult(null)
+  }, [activeTool])
+
+  const serverOptionsKey = isServerTool(activeTool)
+    ? JSON.stringify(buildServerOptions(activeTool, settings, serverOptions))
+    : ''
+
+  useEffect(() => {
+    if (!isServerTool(activeTool) || !activeImage) return
+    if (!serverBase || serverBase.imageId !== activeImage.id) return
+
+    const isAi = isGpuTool(activeTool)
+    if (isAi) {
+      // AI upscaling is expensive: only start when the user explicitly asks.
+      if (upscaleNonce === lastAiNonceRef.current) return
+      lastAiNonceRef.current = upscaleNonce
+    }
+
+    const controller = new AbortController()
+    serverAbortRef.current?.abort()
+    serverAbortRef.current = controller
+    const options = buildServerOptions(activeTool, settings, serverOptions)
+    const jobFile = serverBase.blob
+    const filename = activeImage.file.name
+    let jobId: string | null = null
+    const delay = isAi ? 0 : 650
+
+    const timer = window.setTimeout(() => {
+      setServerPhase('queued')
+      setServerProgress(0)
+      setServerStage('Sending to server')
+      setServerError('')
+      if (serverResultRef.current) {
+        URL.revokeObjectURL(serverResultRef.current.url)
+        serverResultRef.current = null
+      }
+      setServerResult(null)
+
+      void (async () => {
+        try {
+          const created = await createServerJob(jobFile, filename, activeTool, options, controller.signal)
+          jobId = created.job_id
+          serverJobIdRef.current = jobId
+          setServerPhase('processing')
+          const finalState = await waitForJob(jobId, {
+            signal: controller.signal,
+            onUpdate: (state: ServerJobState) => {
+              if (controller.signal.aborted) return
+              setServerPhase(state.status === 'queued' ? 'queued' : 'processing')
+              setServerProgress(Math.max(0, Math.min(100, state.progress || 0)))
+              setServerStage(state.stage || 'Processing')
+            },
+          })
+          if (!finalState.result || !finalState.download_url) {
+            throw new Error('The server did not return a downloadable result.')
+          }
+          setServerProgress(98)
+          setServerStage('Downloading result')
+          const blob = await downloadJobResult(finalState.download_url, controller.signal)
+          if (controller.signal.aborted) return
+          const result: ServerResult = {
+            blob,
+            url: URL.createObjectURL(blob),
+            jobId: finalState.job_id,
+            width: finalState.result.width,
+            height: finalState.result.height,
+            mime: finalState.result.mime,
+            filename: finalState.result.filename,
+            engine: finalState.result.engine,
+            device: finalState.result.device,
+            elapsedMs: finalState.result.elapsed_ms,
+          }
+          if (serverResultRef.current) URL.revokeObjectURL(serverResultRef.current.url)
+          serverResultRef.current = result
+          setServerResult(result)
+          setServerPhase('success')
+          setServerProgress(100)
+          setServerStage(finalState.result.device === 'cpu-vulkan' ? 'Ready (CPU fallback)' : 'Ready')
+          jobId = null
+          serverJobIdRef.current = null
+        } catch (reason: unknown) {
+          if (controller.signal.aborted) return
+          if (reason instanceof DOMException && reason.name === 'AbortError') return
+          setServerPhase('error')
+          setServerError(reason instanceof Error ? reason.message : 'Server processing failed.')
+          setServerStage('')
+          jobId = null
+          serverJobIdRef.current = null
+        }
+      })()
+    }, delay)
+
+    return () => {
+      const wasRunning = !controller.signal.aborted
+      window.clearTimeout(timer)
+      controller.abort()
+      if (jobId) void cancelServerJob(jobId)
+      if (serverAbortRef.current === controller) serverAbortRef.current = null
+      serverJobIdRef.current = null
+      if (wasRunning) {
+        // Options changed or the effect was torn down while a job was active.
+        // Drop the stale "processing" state so the user can run it again.
+        setServerPhase((phase) => (phase === 'queued' || phase === 'processing') ? 'idle' : phase)
+        setServerProgress(0)
+        setServerStage('')
+      }
+    }
+  }, [activeTool, activeImage, serverBase, serverOptionsKey, upscaleNonce])
+
   useEffect(() => () => {
     if (processedUrlRef.current) URL.revokeObjectURL(processedUrlRef.current)
+    if (serverResultRef.current) URL.revokeObjectURL(serverResultRef.current.url)
   }, [])
 
   const addFiles = useCallback(async (files: File[]) => {
@@ -488,6 +735,9 @@ function App() {
 
   function resetProject() {
     batchController.current?.abort()
+    serverAbortRef.current?.abort()
+    if (serverJobIdRef.current) void cancelServerJob(serverJobIdRef.current)
+    serverJobIdRef.current = null
     images.forEach((image) => URL.revokeObjectURL(image.url))
     imagesRef.current = []
     setImages([])
@@ -506,6 +756,16 @@ function App() {
     setBatchProgress(0)
     setBatchProcessing(false)
     setBatchError('')
+    setServerBase(null)
+    setServerPhase('idle')
+    setServerProgress(0)
+    setServerStage('')
+    setServerError('')
+    if (serverResultRef.current) {
+      URL.revokeObjectURL(serverResultRef.current.url)
+      serverResultRef.current = null
+    }
+    setServerResult(null)
     if (processedUrlRef.current) {
       URL.revokeObjectURL(processedUrlRef.current)
       processedUrlRef.current = null
@@ -607,11 +867,16 @@ function App() {
   }
 
   function exportImage() {
-    if (!outputBlob || isProcessing) return
-    const mimeType = settings.backgroundRemoval.enabled && settings.backgroundRemoval.mode === 'ml' ? 'image/png' : getOutputMimeType(settings.outputFormat, activeImage.file.type)
+    const blob = isServerTool(activeTool) ? serverResult?.blob : outputBlob
+    if (!blob || isProcessing || (isServerTool(activeTool) && (serverPhase === 'queued' || serverPhase === 'processing'))) return
+    const mimeType = isServerTool(activeTool)
+      ? serverResult?.mime ?? 'image/png'
+      : settings.backgroundRemoval.enabled && settings.backgroundRemoval.mode === 'ml'
+        ? 'image/png'
+        : getOutputMimeType(settings.outputFormat, activeImage.file.type)
     const extension = extensionForType(mimeType).toLowerCase()
     const safeName = exportName.trim().replace(/[\\/:*?"<>|]+/g, '-') || 'pixora-export'
-    downloadBlob(outputBlob, `${safeName}.${extension}`)
+    downloadBlob(blob, `${safeName}.${extension}`)
   }
 
   async function exportIco() {
@@ -677,14 +942,48 @@ function App() {
       setBatchItems((current) => current.map((item) => item.id === image.id ? { ...item, status: 'processing' } : item))
       try {
         const imageSettings = settingsForBatchImage(settings, image)
-        const renderSettings = imageSettings.backgroundRemoval.mode === 'ml'
-          ? { ...imageSettings, outputFormat: 'image/png' as const, backgroundRemoval: { ...imageSettings.backgroundRemoval, enabled: false } }
-          : imageSettings
-        const renderedBlob = await renderImageInWorker(image.file, renderSettings, controller.signal)
-        const blob = imageSettings.backgroundRemoval.enabled && imageSettings.backgroundRemoval.mode === 'ml'
-          ? await removeBackgroundWithModel(renderedBlob, (progress) => setBatchProgress(Math.round((completed + progress) / images.length * 100)))
-          : renderedBlob
-        const mimeType = imageSettings.backgroundRemoval.enabled && imageSettings.backgroundRemoval.mode === 'ml' ? 'image/png' : getOutputMimeType(imageSettings.outputFormat, image.file.type)
+        let blob: Blob
+        let mimeType: string
+        if (isServerTool(activeTool)) {
+          const baseBlob = await renderImageInWorker(
+            image.file,
+            browserBaseSettings(imageSettings),
+            controller.signal,
+          )
+          const created = await createServerJob(
+            baseBlob,
+            image.file.name,
+            activeTool,
+            buildServerOptions(activeTool, imageSettings, serverOptions),
+            controller.signal,
+          )
+          try {
+            const finalState = await waitForJob(created.job_id, {
+              signal: controller.signal,
+              onUpdate: (state) => {
+                const share = (completed + state.progress / 100) / images.length
+                setBatchProgress(Math.round(share * 100))
+              },
+            })
+            if (!finalState.result || !finalState.download_url) {
+              throw new Error('The server did not return a batch result.')
+            }
+            blob = await downloadJobResult(finalState.download_url, controller.signal)
+            mimeType = finalState.result.mime
+          } catch (reason) {
+            void cancelServerJob(created.job_id)
+            throw reason
+          }
+        } else {
+          const renderSettings = imageSettings.backgroundRemoval.mode === 'ml'
+            ? { ...imageSettings, outputFormat: 'image/png' as const, backgroundRemoval: { ...imageSettings.backgroundRemoval, enabled: false } }
+            : imageSettings
+          const renderedBlob = await renderImageInWorker(image.file, renderSettings, controller.signal)
+          blob = imageSettings.backgroundRemoval.enabled && imageSettings.backgroundRemoval.mode === 'ml'
+            ? await removeBackgroundWithModel(renderedBlob, (progress) => setBatchProgress(Math.round((completed + progress) / images.length * 100)))
+            : renderedBlob
+          mimeType = imageSettings.backgroundRemoval.enabled && imageSettings.backgroundRemoval.mode === 'ml' ? 'image/png' : getOutputMimeType(imageSettings.outputFormat, image.file.type)
+        }
         const extension = extensionForType(mimeType).toLowerCase()
         const name = `${filenameWithoutExtension(image.file.name)}.${extension}`
         zip.file(name, blob)
@@ -721,6 +1020,35 @@ function App() {
     batchController.current?.abort()
   }
 
+  function cancelCurrentServerJob() {
+    serverAbortRef.current?.abort()
+    if (serverJobIdRef.current) void cancelServerJob(serverJobIdRef.current)
+    serverJobIdRef.current = null
+    setServerPhase('cancelled')
+    setServerProgress(0)
+    setServerStage('Cancelled')
+    setServerError('')
+  }
+
+  function runUpscale() {
+    if (!serverHealth?.upscaler.available) {
+      setServerPhase('error')
+      setServerError(serverHealthError || 'AI upscaler is not available on the server yet.')
+      return
+    }
+    setUpscaleNonce((value) => value + 1)
+  }
+
+  const serverMode = isServerTool(activeTool)
+  const serverBusy = serverPhase === 'queued' || serverPhase === 'processing'
+  const effectiveOutputBlob = serverMode ? serverResult?.blob ?? null : outputBlob
+  const effectiveProcessedUrl = serverMode ? serverResult?.url ?? processedUrl : processedUrl
+  const effectiveDimensions = serverMode && serverResult
+    ? { width: serverResult.width, height: serverResult.height }
+    : null
+  const effectiveMimeType = serverMode ? serverResult?.mime ?? null : null
+  const workspaceBusy = isProcessing || (serverMode && serverBusy)
+
   if (!activeImage) {
     if (infoPage) return <InfoPage page={infoPage} />
     return <Landing error={error} isDragging={isDragging} fileInput={fileInput} projectInput={projectInput} onFileChange={onFileChange} onProjectFileChange={onProjectFileChange} onDrop={onDrop} onDragState={setIsDragging} />
@@ -743,15 +1071,27 @@ function App() {
     projectInput={projectInput}
     onProjectFileChange={onProjectFileChange}
     exportName={exportName}
-    isProcessing={isProcessing}
-    outputBlob={outputBlob}
-    processedUrl={processedUrl}
+    isProcessing={workspaceBusy}
+    outputBlob={effectiveOutputBlob}
+    processedUrl={effectiveProcessedUrl}
     processingError={processingError}
     mlProgress={mlProgress}
     mlStage={mlStage}
     pickedColor={pickedColor}
     settings={settings}
     zoom={zoom}
+    effectiveDimensions={effectiveDimensions}
+    effectiveMimeType={effectiveMimeType}
+    serverPhase={serverPhase}
+    serverProgress={serverProgress}
+    serverStage={serverStage}
+    serverError={serverError}
+    serverHealth={serverHealth}
+    serverHealthError={serverHealthError}
+    serverOptions={serverOptions}
+    onServerOptionChange={(patch) => setServerOptions((current) => ({ ...current, ...patch }))}
+    onUpscale={runUpscale}
+    onCancelServer={cancelCurrentServerJob}
     onComparisonChange={setComparison}
     onColorPick={setPickedColor}
     onCancelBatch={cancelBatch}
@@ -829,7 +1169,7 @@ function Landing(props: UploadProps) {
         <a href="https://github.com/padrosum" target="_blank" rel="noreferrer">{t('github')} <Icon name="arrow" size={14} /></a>
         <a className="nav-site-button" href="https://padrosum.uk" target="_blank" rel="noreferrer">{t('website')} <Icon name="arrow" size={13} /></a>
       </nav>
-      <div className="landing-nav-actions"><LanguageSwitcher /><span className="local-pill"><span /> {t('local')}</span></div>
+      <div className="landing-nav-actions"><ThemeSwitcher /><LanguageSwitcher /><span className="local-pill"><span /> {t('local')}</span></div>
     </header>
     <section className="hero" aria-labelledby="hero-title">
       <div className="hero-copy">
@@ -846,7 +1186,7 @@ function Landing(props: UploadProps) {
       </div>
       <div className="hero-upload-wrap">
         <div className="hero-glow" />
-        <div className="format-card format-card-top"><span className="format-dot dot-lime" /><span>Local processing</span><strong>0 uploads</strong></div>
+        <div className="format-card format-card-top"><span className="format-dot dot-lime" /><span>Self-hosted jobs</span><strong>Temporary files</strong></div>
         <UploadZone {...props} />
         <input ref={props.projectInput} className="visually-hidden" type="file" accept=".pixora,application/zip" onChange={props.onProjectFileChange} />
         <div className="format-card format-card-bottom"><span className="mini-stack"><i /><i /><i /></span><span>Works with your files</span><strong>PNG · JPG · AVIF</strong></div>
@@ -870,7 +1210,7 @@ function InfoPage({ page }: { page: 'features' | 'privacy' }) {
         <a className={!isFeatures ? 'is-current' : ''} href="./?page=privacy">{t('privacy')}</a>
         <a href="https://github.com/padrosum" target="_blank" rel="noreferrer">{t('github')} <Icon name="arrow" size={14} /></a>
       </nav>
-      <div className="info-nav-actions"><LanguageSwitcher /><a className="button button-secondary info-back" href="./">{t('openPixora')} <Icon name="arrow" size={14} /></a></div>
+      <div className="info-nav-actions"><ThemeSwitcher /><LanguageSwitcher /><a className="button button-secondary info-back" href="./">{t('openPixora')} <Icon name="arrow" size={14} /></a></div>
     </header>
     <section className="info-hero" aria-labelledby="info-title">
       <a className="info-back-link" href="./"><Icon name="arrow" size={14} /> {t('backWorkspace')}</a>
@@ -930,6 +1270,18 @@ type WorkspaceProps = {
   pickedColor: string
   settings: ImageSettings
   zoom: number
+  effectiveDimensions: { width: number; height: number } | null
+  effectiveMimeType: string | null
+  serverPhase: ServerPhase
+  serverProgress: number
+  serverStage: string
+  serverError: string
+  serverHealth: Health | null
+  serverHealthError: string
+  serverOptions: ServerToolOptions
+  onServerOptionChange: (patch: Partial<ServerToolOptions>) => void
+  onUpscale: () => void
+  onCancelServer: () => void
   onComparisonChange: (value: number) => void
   onColorPick: (value: string) => void
   onCropAspectChange: (aspect: number | null) => void
@@ -958,7 +1310,7 @@ type WorkspaceProps = {
   onCanvasSample: (event: PointerEvent<HTMLDivElement>) => void
 }
 
-function Workspace({ images, activeImage, activeTool, analysis, base64Data, batchError, batchItems, batchProcessing, batchProgress, canRedo, canUndo, comparison, error, exportName, fileInput, projectInput, isProcessing, outputBlob, processedUrl, processingError, mlProgress, mlStage, pickedColor, projectName, settings, zoom, onComparisonChange, onColorPick, onCropAspectChange, onCropChange, onDimensionChange, onCancelBatch, onExport, onExportFavicon, onExportIco, onExportBatch, onSaveProject, onExportNameChange, onFileChange, onProjectFileChange, onReset, onRedo, onScaleChange, onSettingsChange, onRotationChange, onSelectImage, onSelectTool, onSmartOptimize, onUndo, onBase64Import, onZoomChange, onCanvasSample }: WorkspaceProps) {
+function Workspace({ images, activeImage, activeTool, analysis, base64Data, batchError, batchItems, batchProcessing, batchProgress, canRedo, canUndo, comparison, error, exportName, fileInput, projectInput, isProcessing, outputBlob, processedUrl, processingError, mlProgress, mlStage, pickedColor, projectName, settings, zoom, effectiveDimensions, effectiveMimeType, serverPhase, serverProgress, serverStage, serverError, serverHealth, serverHealthError, serverOptions, onServerOptionChange, onUpscale, onCancelServer, onComparisonChange, onColorPick, onCropAspectChange, onCropChange, onDimensionChange, onCancelBatch, onExport, onExportFavicon, onExportIco, onExportBatch, onSaveProject, onExportNameChange, onFileChange, onProjectFileChange, onReset, onRedo, onScaleChange, onSettingsChange, onRotationChange, onSelectImage, onSelectTool, onSmartOptimize, onUndo, onBase64Import, onZoomChange, onCanvasSample }: WorkspaceProps) {
   const { t } = useI18n()
   const currentTool = tools.find((tool) => tool.id === activeTool) ?? tools[0]
   const sections = [...new Set(tools.map((tool) => tool.section))]
@@ -967,8 +1319,9 @@ function Workspace({ images, activeImage, activeTool, analysis, base64Data, batc
   const previewUrl = activeTool === 'crop' ? activeImage.url : processedUrl ?? activeImage.url
   const outputSize = outputBlob ? formatBytes(outputBlob.size) : isProcessing ? 'Processing...' : '—'
   const savings = outputBlob ? getSavingsPercent(activeImage.file.size, outputBlob.size) : null
-  const outputDimensions = getCanvasDimensions(settings)
-  const outputMimeType = settings.backgroundRemoval.enabled && settings.backgroundRemoval.mode === 'ml' ? 'image/png' : getOutputMimeType(settings.outputFormat, activeImage.file.type)
+  const outputDimensions = effectiveDimensions ?? getCanvasDimensions(settings)
+  const outputMimeType = effectiveMimeType ?? (settings.backgroundRemoval.enabled && settings.backgroundRemoval.mode === 'ml' ? 'image/png' : getOutputMimeType(settings.outputFormat, activeImage.file.type))
+  const serverMode = isServerTool(activeTool)
   const translatedTool = t(translationKey(currentTool.id))
   return <main className="workspace-shell">
     <a className="skip-link" href="#workspace-canvas">Skip to image canvas</a>
@@ -976,12 +1329,15 @@ function Workspace({ images, activeImage, activeTool, analysis, base64Data, batc
       <Logo compact />
       <div className="project-breadcrumb"><span>{t('projects')}</span><Icon name="chevron" size={13} /><strong title={projectName}>{projectName}</strong></div>
       <div className="topbar-actions">
+        <span className={`server-badge ${serverHealth ? (serverHealth.status === 'ok' ? 'is-online' : 'is-warn') : serverHealthError ? 'is-offline' : 'is-checking'}`} title={serverHealthError || serverHealth?.status || ''}>
+          <span /> {serverHealth ? (serverHealth.status === 'ok' ? t('serverOnline') : t('serverDegraded')) : serverHealthError ? t('serverOffline') : t('serverChecking')}
+        </span>
         <span className="saved-status"><span /> {t('savedLocally')}</span>
         <button className="button button-secondary project-action" type="button" onClick={() => projectInput.current?.click()}>{t('openProject')} <Icon name="folder" size={14} /></button>
         <button className="button button-primary project-action" type="button" disabled={isProcessing} onClick={onSaveProject}>{t('saveProject')} <Icon name="download" size={14} /></button>
         <button className="icon-button" aria-label="Undo" type="button" disabled={!canUndo} onClick={onUndo}><Icon name="refresh" size={17} /></button>
         <button className="icon-button redo-button" aria-label="Redo" type="button" disabled={!canRedo} onClick={onRedo}><Icon name="refresh" size={17} /></button>
-        <LanguageSwitcher /><button className="button button-secondary" type="button" onClick={onReset}>{t('newProject')} <span className="shortcut">⌘ N</span></button>
+        <LanguageSwitcher /><ThemeSwitcher /><button className="button button-secondary" type="button" onClick={onReset}>{t('newProject')} <span className="shortcut">⌘ N</span></button>
       </div>
     </header>
     <div className="workspace-body">
@@ -997,11 +1353,11 @@ function Workspace({ images, activeImage, activeTool, analysis, base64Data, batc
                 <span className="tool-section-heading-meta"><b>{sectionTools.length}</b><Icon name="chevron" size={12} /></span>
               </button>
               {!collapsed && sectionTools.map((tool) => <button key={tool.id} className={`tool-button ${activeTool === tool.id ? 'is-active' : ''}`} aria-pressed={activeTool === tool.id} onClick={() => onSelectTool(tool.id)} title={tool.label} type="button">
-                <Icon name={tool.icon} size={17} /><span>{t(translationKey(tool.id))}</span>{tool.id === 'remove-background' && <small>ML</small>}
+                <Icon name={tool.icon} size={17} /><span>{t(translationKey(tool.id))}</span>{isGpuTool(tool.id) ? <small>GPU</small> : isServerTool(tool.id) ? <small>CPU</small> : tool.id === 'remove-background' ? <small>LOCAL</small> : null}
               </button>)}
             </div>
           })}
-        <div className="sidebar-bottom"><div className="privacy-card"><Icon name="lock" size={15} /><span><strong>{t('privateByDesign')}</strong><small>{t('nothingLeaves')}</small></span></div></div>
+        <div className="sidebar-bottom"><div className="privacy-card"><Icon name="lock" size={15} /><span><strong>{t('privateByDesign')}</strong><small>{t('serverPrivacyShort')}</small></span></div></div>
       </aside>
       <section id="workspace-canvas" className="canvas-panel" aria-label="Image preview" aria-busy={isProcessing}>
         <div className="canvas-toolbar">
@@ -1021,11 +1377,13 @@ function Workspace({ images, activeImage, activeTool, analysis, base64Data, batc
               {activeTool === 'crop' && <CropOverlay crop={settings.crop} imageWidth={activeImage.width} imageHeight={activeImage.height} onCropChange={onCropChange} />}
             </div>
             <label className="comparison-control"><span>{t('original')}</span><input type="range" min="0" max="100" value={comparison} onChange={(event) => onComparisonChange(Number(event.target.value))} aria-label="Before and after comparison" /><span>{t('preview')}</span></label>
+            {serverMode && (serverPhase === 'queued' || serverPhase === 'processing') && <div className="canvas-processing"><span className="processing-pulse" /><div><strong>{serverPhase === 'queued' ? t('queued') : serverStage || t('serverProcessing')}</strong><small>{serverProgress}%</small></div><div className="canvas-progress-track"><span style={{ width: `${serverProgress}%` }} /></div></div>}
           </div>
           <div className="canvas-footer"><span><Icon name="image" size={14} /> {outputDimensions.width} × {outputDimensions.height}px</span><span className="footer-dot" /><span>{extensionForType(outputMimeType)}</span><span className="footer-dot" /><span>{outputSize}</span>{savings !== null && <><span className="footer-dot" /><span className="savings-text">-{savings}%</span></>}</div>
         </section>
       <aside className="settings-panel" aria-label={`${translatedTool} settings`}>
-         <div className="settings-heading"><div><span className="settings-kicker">{t(translationKey(currentTool.section))}</span><h2>{translatedTool}</h2></div><span className="panel-indicator" aria-hidden="true"><Icon name="layers" size={15} /></span></div>
+         <div className="settings-heading"><div><span className="settings-kicker">{t(translationKey(currentTool.section))}</span><h2>{translatedTool}</h2></div><span className="panel-indicator" aria-hidden="true"><Icon name={serverMode ? (isGpuTool(activeTool) ? 'gpu' : 'cpu') : 'layers'} size={15} /></span></div>
+         {serverMode && <div className={`server-context-strip ${isGpuTool(activeTool) ? 'is-gpu' : ''}`}><Icon name={isGpuTool(activeTool) ? 'gpu' : 'cpu'} size={14} /><span><strong>{isGpuTool(activeTool) ? t('gpuProcessing') : t('cpuProcessing')}</strong><small>{isGpuTool(activeTool) ? t('gpuProcessingHint') : t('cpuProcessingHint')}</small></span></div>}
          {activeTool === 'compress' && <CompressSettings settings={settings} outputSize={outputSize} activeImage={activeImage} onSettingsChange={onSettingsChange} onSmartOptimize={onSmartOptimize} />}
          {activeTool === 'resize' && <ResizeSettings settings={settings} onDimensionChange={onDimensionChange} onScaleChange={onScaleChange} onSettingsChange={onSettingsChange} />}
          {activeTool === 'canvas' && <CanvasSettings settings={settings} onSettingsChange={onSettingsChange} onDimensionChange={onDimensionChange} />}
@@ -1033,6 +1391,12 @@ function Workspace({ images, activeImage, activeTool, analysis, base64Data, batc
         {activeTool === 'crop' && <CropSettings crop={settings.crop} onCropAspectChange={onCropAspectChange} onCropChange={onCropChange} />}
         {activeTool === 'rotate' && <RotateSettings settings={settings} onRotationChange={onRotationChange} onSettingsChange={onSettingsChange} />}
          {activeTool === 'adjust' && <AdjustSettings adjustments={settings.adjustments} onAdjustmentChange={(patch) => onSettingsChange({ adjustments: { ...settings.adjustments, ...patch } })} />}
+         {activeTool === 'grayscale' && <ServerInfoCard tool="grayscale" />}
+         {activeTool === 'equalize' && <EqualizeSettings options={serverOptions} onChange={onServerOptionChange} />}
+         {activeTool === 'denoise' && <DenoiseSettings options={serverOptions} onChange={onServerOptionChange} />}
+         {activeTool === 'threshold' && <ThresholdSettings options={serverOptions} onChange={onServerOptionChange} />}
+         {activeTool === 'sharpen' && <SharpenSettings options={serverOptions} onChange={onServerOptionChange} />}
+         {activeTool === 'ai-upscale' && <UpscaleSettings options={serverOptions} health={serverHealth} healthError={serverHealthError} phase={serverPhase} progress={serverProgress} stage={serverStage} error={serverError} disabled={isProcessing} onOptionsChange={onServerOptionChange} onRun={onUpscale} onCancel={onCancelServer} />}
          {activeTool === 'metadata' && <MetadataSettings />}
          {activeTool === 'base64' && <Base64Settings value={base64Data} />}
          {activeTool === 'base64-image' && <Base64ImportSettings onImport={onBase64Import} />}
@@ -1047,10 +1411,11 @@ function Workspace({ images, activeImage, activeTool, analysis, base64Data, batc
          {['youtube', 'instagram-post', 'instagram-story', 'x-image', 'discord', 'github-preview', 'og-image'].includes(activeTool) && <SocialSettings tool={activeTool} settings={settings} onSettingsChange={onSettingsChange} />}
         {activeTool === 'remove-background' && <BackgroundSettings backgroundRemoval={settings.backgroundRemoval} isProcessing={isProcessing} mlProgress={mlProgress} mlStage={mlStage} processingError={processingError} onBackgroundChange={(patch) => onSettingsChange({ outputFormat: patch.mode === 'ml' ? 'image/png' : settings.outputFormat, backgroundRemoval: { ...settings.backgroundRemoval, ...patch } })} />}
         {activeTool === 'export' && <ExportSettings exportName={exportName} onExportNameChange={onExportNameChange} settings={settings} onSettingsChange={onSettingsChange} />}
-         {!['compress', 'resize', 'canvas', 'convert', 'crop', 'rotate', 'adjust', 'metadata', 'base64', 'base64-image', 'color-picker', 'comparison', 'colors', 'palette', 'histogram', 'svg-rasterize', 'ico', 'favicon', 'youtube', 'instagram-post', 'instagram-story', 'x-image', 'discord', 'github-preview', 'og-image', 'remove-background', 'export'].includes(activeTool) && <ToolPlaceholder tool={currentTool} />}
+        {serverMode && activeTool !== 'ai-upscale' && <ServerProgressCard phase={serverPhase} progress={serverProgress} stage={serverStage} error={serverError} onCancel={onCancelServer} />}
+         {!['compress', 'resize', 'canvas', 'convert', 'crop', 'rotate', 'adjust', 'grayscale', 'equalize', 'denoise', 'threshold', 'sharpen', 'ai-upscale', 'metadata', 'base64', 'base64-image', 'color-picker', 'comparison', 'colors', 'palette', 'histogram', 'svg-rasterize', 'ico', 'favicon', 'youtube', 'instagram-post', 'instagram-story', 'x-image', 'discord', 'github-preview', 'og-image', 'remove-background', 'export'].includes(activeTool) && <ToolPlaceholder tool={currentTool} />}
         {processingError && <p className="processing-error" role="alert" aria-live="assertive"><Icon name="close" size={14} /> {processingError}</p>}
         {images.length > 1 && <BatchQueue items={batchItems} progress={batchProgress} isProcessing={batchProcessing} error={batchError} onCancel={onCancelBatch} />}
-        <div className="settings-export"><div className="output-line"><span>{t('optimizedSize')}</span><strong>{outputSize}</strong></div><button className="button button-primary export-button" type="button" disabled={!outputBlob || isProcessing} onClick={onExport}><Icon name="download" size={16} /> {isProcessing ? t('processing') : t('exportImage')} <Icon name="arrow" size={15} /></button><p>{t('processingLocally')}</p></div>
+        <div className="settings-export"><div className="output-line"><span>{t('optimizedSize')}</span><strong>{outputSize}</strong></div><button className="button button-primary export-button" type="button" disabled={!outputBlob || isProcessing} onClick={onExport}><Icon name="download" size={16} /> {isProcessing ? t('processing') : t('exportImage')} <Icon name="arrow" size={15} /></button><p>{t(serverMode ? 'processedOnServer' : 'processingLocally')}</p></div>
         {images.length > 1 && <button className="button button-secondary batch-export-button" type="button" disabled={batchProcessing} onClick={onExportBatch}><Icon name="layers" size={16} /> {batchProcessing ? `${t('processing')} ${batchProgress}%` : t('downloadZip')}</button>}
       </aside>
     </div>
@@ -1165,6 +1530,111 @@ function ConvertSettings({ settings, onSettingsChange }: { settings: ImageSettin
     <FormatOptions settings={settings} onSettingsChange={onSettingsChange} />
     <div className="setting-divider" />
     <QualityControl settings={settings} onSettingsChange={onSettingsChange} />
+  </div>
+}
+
+function ServerInfoCard({ tool }: { tool: string }) {
+  const { t } = useI18n()
+  const descriptions: Record<string, string> = {
+    grayscale: t('grayscaleIntro'),
+  }
+  return <div className="settings-content">
+    <p className="settings-intro">{descriptions[tool] ?? t('serverCpuIntro')}</p>
+    <div className="metadata-clean-card"><Icon name="cpu" size={15} /><span><strong>{t('serverCpuTitle')}</strong><small>{t('serverCpuIntro')}</small></span></div>
+  </div>
+}
+
+function ServerSlider({ id, label, value, min, max, step = 1, suffix = '', onChange }: { id: string; label: string; value: number; min: number; max: number; step?: number; suffix?: string; onChange: (value: number) => void }) {
+  return <label className="adjustment-control" htmlFor={id}><span>{label}</span><div><input id={id} type="range" min={min} max={max} step={step} value={value} onChange={(event) => onChange(Number(event.target.value))} /><strong>{value}{suffix}</strong></div></label>
+}
+
+function EqualizeSettings({ options, onChange }: { options: ServerToolOptions; onChange: (patch: Partial<ServerToolOptions>) => void }) {
+  const { t } = useI18n()
+  return <div className="settings-content adjustments-content">
+    <p className="settings-intro">{t('equalizeIntro')}</p>
+    <ServerSlider id="equalize-clip" label={t('clipLimit')} value={options.equalizeClip} min={0.5} max={10} step={0.5} onChange={(value) => onChange({ equalizeClip: value })} />
+    <p className="settings-note">{t('equalizeHint')}</p>
+  </div>
+}
+
+function DenoiseSettings({ options, onChange }: { options: ServerToolOptions; onChange: (patch: Partial<ServerToolOptions>) => void }) {
+  const { t } = useI18n()
+  return <div className="settings-content adjustments-content">
+    <p className="settings-intro">{t('denoiseIntro')}</p>
+    <ServerSlider id="denoise-strength" label={t('strength')} value={options.denoiseStrength} min={1} max={30} onChange={(value) => onChange({ denoiseStrength: value })} />
+    <p className="settings-note">{t('denoiseHint')}</p>
+  </div>
+}
+
+function ThresholdSettings({ options, onChange }: { options: ServerToolOptions; onChange: (patch: Partial<ServerToolOptions>) => void }) {
+  const { t } = useI18n()
+  return <div className="settings-content">
+    <p className="settings-intro">{t('thresholdIntro')}</p>
+    <span className="field-label">{t('thresholdMethod')}</span>
+    <div className="preset-options preset-pixels">
+      {(['otsu', 'binary', 'adaptive'] as const).map((method) => <button key={method} className={options.thresholdMethod === method ? 'is-selected' : ''} type="button" onClick={() => onChange({ thresholdMethod: method })}>{method === 'otsu' ? 'Otsu' : method === 'binary' ? t('binary') : t('adaptive')}</button>)}
+    </div>
+    {options.thresholdMethod !== 'otsu' && <div className="setting-divider" />}
+    {options.thresholdMethod !== 'otsu' && <ServerSlider id="threshold-value" label={options.thresholdMethod === 'adaptive' ? t('adaptiveOffset') : t('thresholdValue')} value={options.thresholdValue} min={0} max={255} onChange={(value) => onChange({ thresholdValue: value })} />}
+    <p className="settings-note">{t('thresholdHint')}</p>
+  </div>
+}
+
+function SharpenSettings({ options, onChange }: { options: ServerToolOptions; onChange: (patch: Partial<ServerToolOptions>) => void }) {
+  const { t } = useI18n()
+  return <div className="settings-content adjustments-content">
+    <p className="settings-intro">{t('sharpenIntro')}</p>
+    <ServerSlider id="sharpen-amount" label={t('amount')} value={options.sharpenAmount} min={0} max={300} step={5} suffix="%" onChange={(value) => onChange({ sharpenAmount: value })} />
+    <ServerSlider id="sharpen-radius" label={t('radius')} value={options.sharpenRadius} min={0.3} max={10} step={0.1} suffix="px" onChange={(value) => onChange({ sharpenRadius: value })} />
+    <p className="settings-note">{t('sharpenHint')}</p>
+  </div>
+}
+
+function ServerProgressCard({ phase, progress, stage, error, onCancel }: { phase: ServerPhase; progress: number; stage: string; error: string; onCancel: () => void }) {
+  const { t } = useI18n()
+  if (phase === 'idle') return null
+  const active = phase === 'queued' || phase === 'processing'
+  return <div className={`server-progress-card is-${phase}`} aria-live="polite">
+    <div className="batch-heading"><span className="field-label">{active ? t('serverProcessing') : phase === 'success' ? t('serverReady') : t('serverStatus')}</span>{active && <button className="batch-cancel" type="button" onClick={onCancel}>{t('cancel')}</button>}</div>
+    <div className="batch-progress"><span style={{ width: `${phase === 'success' ? 100 : progress}%` }} /></div>
+    <small>{stage || (phase === 'queued' ? t('queued') : '')} {active ? `· ${progress}%` : ''}</small>
+    {error && <p className="batch-error" role="alert">{error}</p>}
+  </div>
+}
+
+function UpscaleSettings({ options, health, healthError, phase, progress, stage, error, disabled, onOptionsChange, onRun, onCancel }: { options: ServerToolOptions; health: Health | null; healthError: string; phase: ServerPhase; progress: number; stage: string; error: string; disabled: boolean; onOptionsChange: (patch: Partial<ServerToolOptions>) => void; onRun: () => void; onCancel: () => void }) {
+  const { t } = useI18n()
+  const available = health?.upscaler.available ?? false
+  const models = health?.upscaler.models?.length ? health.upscaler.models : [options.upscaleModel]
+  const deviceMode = health?.upscaler.device_mode ?? 'auto'
+  const deviceName = health?.upscaler.gpu_available
+    ? health.upscaler.devices.find((device) => !device.name.toLowerCase().includes('llvmpipe'))?.name ?? 'GPU'
+    : deviceMode === 'cpu' ? t('cpuFallback') : t('gpuWorkerAuto')
+  const busy = phase === 'queued' || phase === 'processing'
+  return <div className="settings-content">
+    <p className="settings-intro">{t('upscaleIntro')}</p>
+    <div className="local-ai-card"><Icon name="gpu" size={16} /><div><strong>{available ? `Real-ESRGAN · ${deviceName}` : t('upscalerUnavailable')}</strong><small>{available ? t('upscaleEngineHint') : (healthError || t('upscalerUnavailableHint'))}</small></div></div>
+    <span className="field-label">{t('upscaleScale')}</span>
+    <div className="ai-mode-options">
+      <button className={options.upscaleScale === 2 ? 'is-selected' : ''} type="button" onClick={() => onOptionsChange({ upscaleScale: 2 })}>2×</button>
+      <button className={options.upscaleScale === 4 ? 'is-selected' : ''} type="button" onClick={() => onOptionsChange({ upscaleScale: 4 })}>4×</button>
+    </div>
+    <label className="field-label" htmlFor="upscale-model">{t('model')}</label>
+    <select className="text-input server-select" id="upscale-model" value={options.upscaleModel} onChange={(event) => onOptionsChange({ upscaleModel: event.target.value })}>
+      {models.map((model) => <option key={model} value={model}>{model}</option>)}
+    </select>
+    <div className="setting-divider" />
+    <span className="field-label">{t('tileSize')}</span>
+    <div className="preset-options"><button className={options.upscaleTile === 0 ? 'is-selected' : ''} type="button" onClick={() => onOptionsChange({ upscaleTile: 0 })}>Auto</button><button className={options.upscaleTile === 256 ? 'is-selected' : ''} type="button" onClick={() => onOptionsChange({ upscaleTile: 256 })}>256</button><button className={options.upscaleTile === 512 ? 'is-selected' : ''} type="button" onClick={() => onOptionsChange({ upscaleTile: 512 })}>512</button></div>
+    <div className="setting-divider" />
+    <span className="field-label">{t('outputFormat')}</span>
+    <div className="preset-options preset-pixels">{(['png', 'jpeg', 'webp'] as const).map((format) => <button key={format} className={options.upscaleFormat === format ? 'is-selected' : ''} type="button" onClick={() => onOptionsChange({ upscaleFormat: format })}>{format.toUpperCase()}</button>)}</div>
+    {options.upscaleFormat !== 'png' && <div className="upscale-quality"><ServerSlider id="upscale-quality" label={t('quality')} value={options.upscaleQuality} min={1} max={100} onChange={(value) => onOptionsChange({ upscaleQuality: value })} /></div>}
+    <div className="upscale-action">
+      {busy ? <button className="button button-secondary wide-button" type="button" onClick={onCancel}>{t('cancel')}</button> : <button className="button button-primary wide-button" type="button" disabled={!available || disabled} onClick={onRun}><Icon name="spark" size={16} /> {t('runUpscale')}</button>}
+    </div>
+    <ServerProgressCard phase={phase} progress={progress} stage={stage} error={error} onCancel={onCancel} />
+    <p className="settings-note">{t('upscaleHint')}</p>
   </div>
 }
 
@@ -1353,7 +1823,7 @@ function BatchQueue({ items, progress, isProcessing, error, onCancel }: { items:
 }
 
 function ToolPlaceholder({ tool }: { tool: Tool }) {
-  return <div className="tool-placeholder"><div className="placeholder-icon"><Icon name={tool.icon} size={21} /></div><h3>{tool.label === 'Remove background' ? 'Coming in the next pass' : `${tool.label} controls`}</h3><p>{tool.label === 'Remove background' ? 'Local AI processing is on the roadmap. Your images will stay on-device.' : 'Select a setting to preview changes on your image.'}</p></div>
+  return <div className="tool-placeholder"><div className="placeholder-icon"><Icon name={tool.icon} size={21} /></div><h3>{tool.label} controls</h3><p>Select a setting to preview changes on your image.</p></div>
 }
 
 export default App

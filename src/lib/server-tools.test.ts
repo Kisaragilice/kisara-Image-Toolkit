@@ -1,0 +1,91 @@
+import { describe, expect, it } from 'vitest'
+import {
+  AI_UPSCALE_TOOL,
+  SERVER_CPU_TOOLS,
+  browserBaseSettings,
+  buildServerOptions,
+  defaultServerOptions,
+  isGpuTool,
+  isServerTool,
+} from './server-tools'
+import type { ImageSettings } from './image-processing'
+
+const settings = {
+  outputFormat: 'image/webp',
+  quality: 77,
+  width: 640,
+  height: 480,
+  maintainAspectRatio: false,
+  crop: { x: 10, y: 20, width: 300, height: 200 },
+  canvasWidth: 1200,
+  canvasHeight: 900,
+  backgroundRemoval: { enabled: true, mode: 'ml', threshold: 34, softness: 8 },
+} as unknown as ImageSettings
+
+describe('server tool routing', () => {
+  it('marks every CPU and GPU tool as server-side', () => {
+    for (const tool of SERVER_CPU_TOOLS) {
+      expect(isServerTool(tool)).toBe(true)
+      expect(isGpuTool(tool)).toBe(false)
+    }
+    expect(isServerTool(AI_UPSCALE_TOOL)).toBe(true)
+    expect(isGpuTool(AI_UPSCALE_TOOL)).toBe(true)
+    expect(isServerTool('crop')).toBe(false)
+  })
+})
+
+describe('browserBaseSettings', () => {
+  it('sends a lossless cropped PNG and disables local background removal', () => {
+    const base = browserBaseSettings(settings)
+    expect(base.width).toBe(300)
+    expect(base.height).toBe(200)
+    expect(base.canvasWidth).toBe(300)
+    expect(base.canvasHeight).toBe(200)
+    expect(base.outputFormat).toBe('image/png')
+    expect(base.quality).toBe(100)
+    expect(base.backgroundRemoval.enabled).toBe(false)
+  })
+})
+
+describe('buildServerOptions', () => {
+  it('maps browser settings onto the API payload', () => {
+    expect(buildServerOptions('resize', settings, defaultServerOptions)).toEqual({
+      format: 'webp',
+      quality: 77,
+      width: 640,
+      height: 480,
+      keep_aspect: false,
+    })
+  })
+
+  it('sends filter-specific options', () => {
+    expect(buildServerOptions('threshold', settings, defaultServerOptions)).toMatchObject({
+      threshold: 128,
+      threshold_method: 'otsu',
+    })
+    expect(buildServerOptions('sharpen', settings, defaultServerOptions)).toMatchObject({
+      sharpen_amount: 100,
+      sharpen_radius: 1.5,
+    })
+    expect(buildServerOptions('equalize', settings, defaultServerOptions)).toMatchObject({
+      clip_limit: 2,
+    })
+  })
+
+  it('keeps AI upscale output settings independent from the browser format', () => {
+    const options = buildServerOptions(AI_UPSCALE_TOOL, settings, {
+      ...defaultServerOptions,
+      upscaleScale: 4,
+      upscaleFormat: 'png',
+      upscaleQuality: 90,
+      upscaleTile: 512,
+    })
+    expect(options).toEqual({
+      format: 'png',
+      quality: 90,
+      scale: 4,
+      model: 'realesrgan-x4plus',
+      tile: 512,
+    })
+  })
+})

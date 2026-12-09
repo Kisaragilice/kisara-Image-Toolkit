@@ -1,135 +1,492 @@
-# Pixora
+# Pixora Image Toolkit
 
-> **Free image tools. No uploads.**
->
-> **Your pixels stay with you.**
+> **Browser-fast editing. Self-hosted CPU/GPU processing. Real AI upscaling.**
+> **Editing cepat di browser. Pemrosesan CPU/GPU milik sendiri. AI upscaling asli.**
 
-Pixora is a local-first image toolkit for preparing, editing, inspecting and exporting images directly in the browser. It is designed for people who want capable image utilities without sending their files to an image-processing service.
+Pixora is a self-hosted image toolkit built on the upstream Pixora frontend. Lightweight
+editing (crop, rotate, flip, brightness, contrast, preview, before/after comparison) stays in
+the browser. Heavy work (compress, resize, convert, OpenCV filters and Real-ESRGAN NCNN
+Vulkan upscaling) runs on your own FastAPI + RQ server.
 
-[Open Pixora](https://pixora.alihankarakus.com/) · [Features](https://pixora.alihankarakus.com/?page=features) · [Privacy](https://pixora.alihankarakus.com/?page=privacy)
+Pixora adalah image toolkit self-hosted yang dibangun dari frontend Pixora upstream. Editing
+ringan tetap berjalan di browser. Pekerjaan berat dijalankan di server FastAPI + RQ milikmu
+sendiri.
 
-## Screenshots
+- [English](#english)
+- [Bahasa Indonesia](#bahasa-indonesia)
 
-### The workspace
+---
 
-![Pixora local-first image workspace](docs/screenshots/workspace.png)
+## English
 
-### Features
+### What is included
 
-![Pixora features page](docs/screenshots/features.png)
+| Area | Tools | Where it runs |
+| --- | --- | --- |
+| Browser editing | Crop, rotate, flip, brightness, contrast, saturation, exposure, hue, temperature, blur, grayscale, sepia, invert, pixelate, vignette | Browser Canvas / Web Worker |
+| Server CPU | Compress, resize, convert, grayscale, histogram equalize (CLAHE), denoise (non-local means), threshold (Otsu/fixed/adaptive), sharpen (unsharp mask) | FastAPI + RQ `cpu` worker, OpenCV + Pillow |
+| Server GPU | Real-ESRGAN NCNN Vulkan 2x / 4x upscaling | RQ `gpu` worker, `realesrgan-ncnn-vulkan` |
+| Browser AI (kept from upstream) | Local background cutout (`@imgly/background-removal`) | Browser WebGPU/WASM |
+| Workflow | Drag and drop, paste, multi-image queue, batch ZIP, before/after slider, dark/light theme, progress and cancel, temporary files | Browser + server |
 
-### Privacy
+There are **no mock buttons** and **no fake upscaler**. The 2x option runs the real 4x
+Real-ESRGAN network and then performs an exact LANCZOS downscale to 2x.
 
-![Pixora privacy page](docs/screenshots/privacy.png)
-
-## Features
-
-### Core
-
-- Drag and drop, file picker, multi-image selection and paste upload
-- PNG, JPEG, WebP, AVIF and SVG input support
-- Resize, crop, rotate, flip, aspect ratio and canvas resize
-- Canvas background color, quality control and PNG/JPG/WebP/AVIF conversion
-
-### Edit
-
-- Brightness, contrast, saturation, exposure, hue and temperature
-- Blur, sharpen, grayscale, sepia, invert, pixelate and vignette
-- Zoom, fit-to-screen, undo/redo and before/after comparison
-
-### Advanced
-
-- EXIF, GPS and application metadata removal during canvas export
-- Image to Base64 and Base64 to image conversion
-- Local color picker, dominant colors, palette extraction and histogram
-- SVG rasterization, ICO generation and multi-size favicon generation
-
-### Social and Web
-
-- YouTube thumbnail, Instagram post and Instagram story presets
-- X/Twitter image, Discord icon and GitHub social preview presets
-- Open Graph image preset
-
-### Local workflow
-
-- Worker-backed batch processing and ZIP export
-- Local background removal with WebGPU/WASM fallback
-- Save and reopen editable `.pixora` project files containing source images and settings
-- Responsive dark-first workspace with keyboard-accessible controls
-
-## Local First
-
-### No upload step
-
-Pixora reads files through the browser File API. Canvas, Web Workers, WASM and WebGPU perform the processing on the device. The result is returned as a local Blob and downloaded directly by the browser.
-
-### No hidden backend
-
-There is no Pixora image backend, account system, image history, analytics layer, tracking pixel or advertising identifier. The current workspace is temporary and memory-only until you explicitly download a `.pixora` project file.
-
-### Privacy is the default
-
-**NO UPLOADS. NO ACCOUNTS. NO TRACKING.**
-
-**Your images never leave your device.** Pixora does not send image pixels to a Pixora server or a remote image-processing provider. Canvas exports are newly encoded files, so EXIF, GPS and application metadata are not carried into the output by default.
-
-Base64 data is generated locally. It only leaves the device if you explicitly copy, download or share it somewhere else.
-
-### Portable `.pixora` projects
-
-Pixora can save the current workspace as a `.pixora` file. The format is a local ZIP container with a `manifest.json`, the original source images and the current editing settings. Opening the file restores the editable workspace and re-renders the result in the browser.
-
-Saving and opening a project are explicit local file operations. Pixora does not upload project files, source images or editing settings to a server.
-
-The optional AI background-removal mode downloads its self-hosted model and runtime assets on first use. That request contains model files, not the image being processed. The assets are stored by the browser cache for later local inference.
-
-## Free Software
-
-Pixora is Free Software released under the AGPL-3.0 license. You can inspect, modify and redistribute the project under the terms of that license.
-
-The local AI background-removal package is licensed under AGPL-3.0. See [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) before distributing a build.
-
-## Architecture
-
-Pixora is a static Vite application built with React and TypeScript:
+### Architecture
 
 ```text
-File API -> image pipeline -> Canvas / Worker / WASM / WebGPU -> Blob -> download
+Browser (React + Vite PWA)
+  │  crop / rotate / flip / preview / before-after
+  │  renders a temporary lossless PNG for server tools
+  ▼
+Nginx (static frontend + /api reverse proxy)
+  ▼
+FastAPI (validation, limits, job API)
+  ▼
+Redis (RQ broker)
+  ├── worker-cpu  → OpenCV / Pillow job
+  └── worker-gpu  → Real-ESRGAN NCNN Vulkan job
+                      ├── physical Vulkan GPU (NVIDIA)
+                      └── Mesa lavapipe CPU Vulkan fallback
 ```
 
-The application uses relative asset paths and self-hosted model assets so it can be deployed to a GitHub Pages repository subpath without a backend or hard-coded root URLs.
+Persistent volumes:
 
-## Local AI Background Removal
+- `pixora_data` – temporary uploads and result files. Cleaned automatically.
+- `realesrgan_models` – Real-ESRGAN model files, seeded once and reused across rebuilds.
 
-The AI mode uses `@imgly/background-removal` with `onnxruntime-web`. Inference runs in the browser and prefers WebGPU, with a Firefox-safe WASM/CPU fallback. The quantized model and runtime assets are loaded lazily on first use and total approximately 75 MB. Pixora never sends image data to the model provider.
+### Key behavior
 
-## Development
+- Uploaded files and results are **temporary**. They are deleted by a periodic cleanup loop
+  and after the configured retention window (`JOB_TTL_SECONDS`, default 30 minutes).
+- Source uploads get a longer cleanup grace period than results so long GPU jobs are never
+  cut off mid-read.
+- Uploads are validated by their decoded image format, not by filename or client MIME type.
+  PNG, JPEG, WebP and AVIF are accepted.
+- Limits are enforced for bytes per upload, total pixels and longest side.
+- Job IDs are UUIDs. Result download paths are contained inside the result directory.
+- The PWA service worker never caches `/api/` responses.
+- No account system, image history or permanent user image storage.
+- AI upscaling is explicit: it starts only when the user clicks **Run AI upscale**. CPU tools
+  run automatically after a short debounce.
+- One GPU worker runs one AI job at a time (RQ default concurrency `1`). Scale the GPU worker
+  only if the card has enough VRAM for parallel inference.
+
+### Requirements
+
+- Docker Engine + Docker Compose v2.
+- For GPU inference: an NVIDIA GPU, a compatible driver and
+  [NVIDIA Container Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/).
+- For CPU-only inference: no GPU is required; the same neural network runs on Mesa lavapipe
+  (Vulkan CPU). This is real inference, but much slower.
+- Node.js is only needed for frontend development without Docker.
+
+### Quick start (GPU server)
 
 ```bash
-npm install
+cp .env.example .env
+# Edit .env if you want different limits, ports or model/tile settings.
+docker compose up -d --build
+```
+
+Open `http://localhost:8080` (or the port set in `APP_PORT`).
+
+The backend image downloads the official Real-ESRGAN release once during build. On first start
+the GPU worker copies the bundled models into the `realesrgan_models` volume.
+
+### Quick start (CPU-only host)
+
+```bash
+cp .env.example .env
+docker compose -f docker-compose.yml -f docker-compose.cpu.yml up -d --build
+```
+
+The Compose override removes the NVIDIA device reservation and sets `UPSCALER_DEVICE=cpu`.
+Real-ESRGAN then uses Mesa lavapipe. Expect slow inference on CPU.
+
+### Common commands
+
+```bash
+docker compose ps
+docker compose logs -f backend worker-cpu worker-gpu
+docker compose down
+docker compose down -v          # also removes temporary data and model volume
+```
+
+### Configuration
+
+Copy `.env.example` to `.env`. The most important values:
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `APP_PORT` | `8080` | Public Nginx port |
+| `MAX_UPLOAD_MB` | `25` | Maximum upload size |
+| `MAX_IMAGE_PIXELS` | `50000000` | Maximum decoded image pixels |
+| `MAX_IMAGE_SIDE` | `12000` | Maximum longest side |
+| `JOB_TTL_SECONDS` | `1800` | Result retention window |
+| `MAX_QUEUE_JOBS` | `40` | Per-queue backpressure limit |
+| `UPSCALER_DEVICE` | `auto` | `auto`, `gpu` or `cpu` |
+| `UPSCALER_CPU_FALLBACK` | `true` | Retry on lavapipe when the GPU path fails |
+| `REALESRGAN_MODEL` | `realesrgan-x4plus` | Default model |
+| `REALESRGAN_TILE` | `256` | Tile size to control VRAM |
+| `REALESRGAN_THREADS` | `2:2:2` | NCNN load/proc/save threads |
+| `UPSCALER_MAX_INPUT_PIXELS` | `16000000` | AI input pixel limit |
+| `UPSCALER_MAX_INPUT_SIDE` | `4096` | AI input longest-side limit |
+
+`REALESRGAN_MODELS_DIR` is `realesrgan_models` inside Compose. The API reports the actual
+available models; the UI model list is populated from `/api/health`.
+
+### API
+
+- `GET /api/health` – Redis/queue status, limits and upscaler diagnostics.
+- `GET /api/tools` – available CPU/GPU tools.
+- `POST /api/jobs` – multipart upload with `file`, `tool` and JSON `options`.
+- `GET /api/jobs/{id}` – status, progress, stage, error and result metadata.
+- `GET /api/jobs/{id}/result` – downloadable output file.
+- `DELETE /api/jobs/{id}` – request cancellation; the worker checks the cancel flag.
+- Interactive docs: `/api/docs`.
+
+Example:
+
+```bash
+curl -F "file=@photo.jpg" \
+     -F "tool=grayscale" \
+     -F 'options={"format":"png","quality":90}' \
+     http://localhost:8080/api/jobs
+```
+
+### Development
+
+Frontend:
+
+```bash
+npm ci
 npm run dev
 ```
 
-Before opening a pull request, run:
+Vite proxies `/api` to `http://127.0.0.1:8000`; override with `VITE_DEV_API_URL`.
+
+Backend without Docker:
+
+```bash
+cd backend
+python -m venv .venv
+. .venv/bin/activate
+pip install -r requirements-dev.txt
+export REDIS_URL=redis://127.0.0.1:6379/0
+export DATA_DIR=./data
+uvicorn app.main:app --reload --port 8000
+```
+
+Run workers in two more terminals (from `backend/` with the virtualenv active):
+
+```bash
+rq worker cpu --url redis://127.0.0.1:6379/0
+rq worker gpu --url redis://127.0.0.1:6379/0
+```
+
+Real-ESRGAN inference needs the binary and models. The easiest development path is to use the
+Docker image, or point `REALESRGAN_BINARY` and `REALESRGAN_MODELS_DIR` at a local release and
+model directory. Without a Vulkan device, set `UPSCALER_DEVICE=cpu` and install Mesa lavapipe.
+
+### Tests and quality gates
+
+Frontend:
 
 ```bash
 npm run lint
 npm run typecheck
-npm run test
+npm test
 npm run build
+npx playwright install chromium   # first run only
 npm run e2e
 ```
 
-The browser tests use Playwright. Install Chromium once with `npx playwright install chromium` before running `npm run e2e` locally.
+Backend, from `backend/`:
 
-## Deployment
+```bash
+pytest
+```
 
-`.github/workflows/deploy.yml` installs dependencies, runs lint, typecheck, tests and a production build, then publishes `dist` through the GitHub Pages deployment environment on pushes to `main`.
+Backend tests can also run inside the built image:
 
-The custom domain is declared in [`public/CNAME`](public/CNAME). Configure the repository's Pages settings to use `pixora.alihankarakus.com` and enable **Enforce HTTPS** after GitHub provisions its certificate.
+```bash
+docker build -t pixora-backend ./backend
+docker run --rm -v "$PWD/backend:/app" -w /app pixora-backend \
+  sh -c "pip install -q pytest==8.3.4 httpx==0.28.1 && pytest -q"
+```
 
-Enable **Settings -> Pages -> GitHub Actions** in the repository. The generated site is available at:
+The repository currently passes:
+
+- Frontend: 18 Vitest tests, 3 Playwright end-to-end tests, TypeScript typecheck, ESLint and
+  production build.
+- Backend: 22 pytest tests covering CPU algorithms, validation, cleanup and options.
+
+### Directory structure
 
 ```text
-https://USERNAME.github.io/REPOSITORY/
+.
+├── src/                        React frontend
+│   ├── App.tsx                 UI, browser pipeline, server job orchestration
+│   ├── lib/
+│   │   ├── api.ts              FastAPI job client
+│   │   ├── server-tools.ts     Server tool routing and request payloads
+│   │   ├── image-processing.ts Browser crop/rotate/adjust/render pipeline
+│   │   ├── i18n.tsx            English/Turkish UI strings
+│   │   └── ...                 Projects, analysis, workers, smart optimize
+│   └── styles.css              Dark/light theme and workspace styles
+├── public/                     PWA assets and service worker
+├── backend/
+│   ├── app/
+│   │   ├── main.py             FastAPI endpoints, validation, cleanup loop
+│   │   ├── tasks.py            RQ job task and progress/cancel handling
+│   │   ├── queue.py            Redis/RQ helpers and cancellation flags
+│   │   ├── schemas.py          Job options and API schemas
+│   │   ├── storage.py          Upload validation, temp storage, cleanup
+│   │   └── processors/
+│   │       ├── cpu.py          OpenCV/Pillow CPU algorithms
+│   │       ├── upscale.py      Real-ESRGAN NCNN Vulkan subprocess
+│   │       └── common.py       Image loading/encoding helpers
+│   ├── docker/                 Worker entrypoints and model seeding
+│   ├── tests/                  Pytest suite
+│   ├── Dockerfile
+│   ├── requirements.txt
+│   └── requirements-dev.txt
+├── docker/
+│   └── nginx.conf              Static frontend + /api reverse proxy
+├── Dockerfile                  Frontend build + Nginx runtime
+├── docker-compose.yml          GPU deployment
+├── docker-compose.cpu.yml      CPU-only override
+├── .env.example
+├── THIRD_PARTY_NOTICES.md
+└── README.md
 ```
+
+### Security and operations notes
+
+- There is **no authentication**. Run Pixora on a trusted network, or put it behind a reverse
+  proxy / VPN that adds authentication and TLS.
+- Only the frontend port is published. Redis and the workers stay on the internal Compose
+  network.
+- The GPU worker is the only service with GPU device access.
+- Upload and output directories are shared only between the API and workers.
+- `docker compose down -v` deletes the model volume; the next worker start re-seeds it from
+  the image.
+
+### Known limitations
+
+- Real-ESRGAN requires a working Vulkan driver. CPU fallback is real neural inference, not a
+  resize, and can be very slow on large images.
+- The 2x option is a real 4x inference followed by a LANCZOS downscale, because the bundled
+  NCNN model is 4x.
+- AVIF output depends on the Pillow AVIF plugin and `avifenc` in the backend image.
+- Browser batch export processes server jobs sequentially to avoid flooding the queue.
+- The local background removal model is still downloaded by the browser on first use; server
+  AI background removal remains a Phase 2 item and is intentionally not implemented.
+
+### License and upstream
+
+Pixora is Free Software released under **AGPL-3.0**. This repository is derived from the
+upstream Pixora project and keeps its UI and local editing work. See
+[`LICENSE`](LICENSE) and [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).
+
+---
+
+## Bahasa Indonesia
+
+### Ringkasan
+
+Pixora adalah image toolkit self-hosted. Editing ringan di browser, pemrosesan berat di server
+sendiri:
+
+- **Browser:** crop, rotate, flip, brightness, contrast, preview, perbandingan before/after,
+  drag-and-drop dan paste.
+- **Server CPU:** compress, resize, convert, grayscale, histogram equalization (CLAHE),
+  denoise, thresholding dan sharpening dengan OpenCV/Pillow.
+- **Server GPU:** upscaling Real-ESRGAN NCNN Vulkan 2x/4x yang asli. Jika GPU tidak tersedia,
+  jaringan yang sama dijalankan lewat Mesa lavapipe (Vulkan CPU). Tidak ada upscaler palsu.
+- **UI:** kategori tools, tema gelap/terang, progres, pembatalan, unduh hasil, notifikasi
+  status, dan batch ZIP.
+- **Privasi:** tidak ada akun, riwayat gambar permanen, atau penyimpanan gambar pengguna.
+  File sementara dihapus otomatis.
+- **GPU:** satu worker GPU memproses satu job AI pada satu waktu (konkurensi RQ default `1`).
+
+### Arsitektur
+
+```text
+Browser React/Vite
+  → Nginx (frontend statis + proxy /api)
+  → FastAPI (validasi + API job)
+  → Redis/RQ
+      ├── worker-cpu  (OpenCV/Pillow)
+      └── worker-gpu  (Real-ESRGAN NCNN Vulkan)
+```
+
+Volume persisten:
+
+- `pixora_data` – upload dan hasil sementara, dibersihkan otomatis.
+- `realesrgan_models` – model Real-ESRGAN, di-seed sekali dan dipakai ulang.
+
+### Menjalankan dengan Docker (server GPU)
+
+```bash
+cp .env.example .env
+docker compose up -d --build
+```
+
+Buka `http://localhost:8080` atau port sesuai `APP_PORT`.
+
+Prasyarat GPU: driver NVIDIA dan NVIDIA Container Toolkit. Image backend mengunduh rilis
+resmi Real-ESRGAN saat build; worker GPU menyalin model ke volume persisten saat pertama kali
+start.
+
+### Menjalankan tanpa GPU
+
+```bash
+cp .env.example .env
+docker compose -f docker-compose.yml -f docker-compose.cpu.yml up -d --build
+```
+
+Override ini menghapus reservasi perangkat NVIDIA dan memakai `UPSCALER_DEVICE=cpu`. AI
+upscaling tetap berjalan dengan lavapipe, tetapi jauh lebih lambat.
+
+### Perintah penting
+
+```bash
+docker compose ps
+docker compose logs -f backend worker-cpu worker-gpu
+docker compose down
+docker compose down -v   # hapus data sementara dan volume model
+```
+
+### Konfigurasi
+
+Salin `.env.example` menjadi `.env`. Variabel utama:
+
+| Variabel | Default | Arti |
+| --- | --- | --- |
+| `APP_PORT` | `8080` | Port publik Nginx |
+| `MAX_UPLOAD_MB` | `25` | Batas ukuran upload |
+| `MAX_IMAGE_PIXELS` | `50000000` | Batas total piksel |
+| `MAX_IMAGE_SIDE` | `12000` | Batas sisi terpanjang |
+| `JOB_TTL_SECONDS` | `1800` | Masa simpan hasil sementara |
+| `MAX_QUEUE_JOBS` | `40` | Batas antrean per queue |
+| `UPSCALER_DEVICE` | `auto` | `auto`, `gpu`, atau `cpu` |
+| `UPSCALER_CPU_FALLBACK` | `true` | Fallback ke lavapipe jika GPU gagal |
+| `REALESRGAN_TILE` | `256` | Ukuran tile untuk mengontrol VRAM |
+| `REALESRGAN_THREADS` | `2:2:2` | Thread NCNN load/proses/simpan |
+| `UPSCALER_MAX_INPUT_PIXELS` | `16000000` | Batas piksel input AI |
+| `UPSCALER_MAX_INPUT_SIDE` | `4096` | Batas sisi input AI |
+
+### API
+
+- `GET /api/health` – status Redis/queue, limit dan diagnostik upscaler.
+- `GET /api/tools` – daftar tool CPU/GPU.
+- `POST /api/jobs` – upload multipart (`file`, `tool`, `options` JSON).
+- `GET /api/jobs/{id}` – status, progres, stage, error dan metadata hasil.
+- `GET /api/jobs/{id}/result` – unduh hasil.
+- `DELETE /api/jobs/{id}` – minta pembatalan.
+- Dokumentasi interaktif: `/api/docs`.
+
+Contoh:
+
+```bash
+curl -F "file=@foto.jpg" \
+     -F "tool=grayscale" \
+     -F 'options={"format":"png","quality":90}' \
+     http://localhost:8080/api/jobs
+```
+
+### Pengembangan
+
+Frontend:
+
+```bash
+npm ci
+npm run dev
+```
+
+Vite mem-proxy `/api` ke `http://127.0.0.1:8000`. Ubah lewat `VITE_DEV_API_URL` jika perlu.
+
+Backend tanpa Docker:
+
+```bash
+cd backend
+python -m venv .venv
+. .venv/bin/activate
+pip install -r requirements-dev.txt
+export REDIS_URL=redis://127.0.0.1:6379/0
+export DATA_DIR=./data
+uvicorn app.main:app --reload --port 8000
+```
+
+Jalankan worker di terminal lain:
+
+```bash
+rq worker cpu --url redis://127.0.0.1:6379/0
+rq worker gpu --url redis://127.0.0.1:6379/0
+```
+
+Untuk Real-ESRGAN di luar Docker, arahkan `REALESRGAN_BINARY` dan `REALESRGAN_MODELS_DIR` ke
+rilis lokal. Tanpa Vulkan, pasang Mesa lavapipe dan set `UPSCALER_DEVICE=cpu`.
+
+### Tes dan quality gate
+
+```bash
+npm run lint
+npm run typecheck
+npm test
+npm run build
+npx playwright install chromium   # sekali saja
+npm run e2e
+cd backend && pytest
+```
+
+Hasil saat ini: 18 tes Vitest, 3 tes E2E Playwright dan 22 tes backend lulus; typecheck, lint
+dan production build juga lulus.
+
+### Struktur direktori
+
+Lihat bagian **Directory structure** di atas. Struktur utama:
+
+```text
+src/                 React UI dan pipeline browser
+src/lib/api.ts       Client API job FastAPI
+src/lib/server-tools.ts  Routing tool server dan payload
+backend/app/main.py  Endpoint FastAPI
+backend/app/tasks.py Task RQ, progres, cancel
+backend/app/processors/cpu.py      Algoritma CPU
+backend/app/processors/upscale.py  Real-ESRGAN Vulkan
+backend/tests/       Tes pytest
+Dockerfile           Build frontend + Nginx
+docker/nginx.conf    Proxy statis + /api
+docker-compose.yml   Deployment GPU
+docker-compose.cpu.yml  Override CPU-only
+```
+
+### Keamanan dan operasi
+
+- **Tidak ada autentikasi.** Jalankan di jaringan tepercaya atau di belakang reverse proxy/VPN
+  yang menambahkan autentikasi dan TLS.
+- Hanya port frontend yang dipublikasikan; Redis dan worker tetap di jaringan internal Compose.
+- Upload divalidasi dari format gambar yang benar-benar di-decode, bukan dari nama file.
+- Nama file dibersihkan, path hasil dibatasi di direktori hasil, dan job memakai UUID.
+- File sementara dihapus oleh loop cleanup dan setelah TTL.
+- Service worker tidak pernah menyimpan response `/api/`.
+
+### Batasan yang diketahui
+
+- Real-ESRGAN membutuhkan driver Vulkan yang berfungsi. Fallback CPU adalah inferensi neural
+  asli, bukan resize, dan bisa sangat lambat.
+- Opsi 2x menjalankan inferensi 4x asli lalu downscale LANCZOS, karena model NCNN yang
+  dibundel adalah 4x.
+- Output AVIF bergantung pada plugin Pillow AVIF dan `avifenc` di image backend.
+- AI background removal di server belum diimplementasikan (Phase 2). Cutout lokal di browser
+  tetap tersedia.
+- Batch export memproses job server satu per satu agar antrean tidak dibanjiri.
+
+### Lisensi dan upstream
+
+Pixora adalah Free Software dengan lisensi **AGPL-3.0**. Repositori ini diturunkan dari
+proyek Pixora upstream dan mempertahankan UI serta editing lokalnya. Lihat [`LICENSE`](LICENSE)
+dan [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).
