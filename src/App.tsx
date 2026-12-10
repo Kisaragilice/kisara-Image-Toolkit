@@ -25,7 +25,7 @@ import { analyzeImage, type ImageAnalysis, sampleImageColor } from './lib/image-
 import { pngToIco, pngsToIco } from './lib/ico'
 import { renderImageInWorker } from './lib/worker-processing'
 import { ML_MODEL_SIZE_LABEL, removeBackgroundWithModel } from './lib/ml-background-removal'
-import { createPixoraProject, openPixoraProject } from './lib/project'
+import { createKisaraProject, openKisaraProject } from './lib/project'
 import { getSmartOptimizeSettings } from './lib/smart-optimize'
 import { useI18n } from './lib/i18n'
 import {
@@ -269,9 +269,9 @@ function Icon({ name, size = 18 }: { name: IconName; size?: number }) {
 }
 
 function Logo({ compact = false }: { compact?: boolean }) {
-  return <a className={`brand ${compact ? 'brand-compact' : ''}`} href="./" aria-label="Pixora home">
+  return <a className={`brand ${compact ? 'brand-compact' : ''}`} href="./" aria-label="Kisara home">
     <img src={`${import.meta.env.BASE_URL}logo.svg`} alt="" />
-    {!compact && <span>Pixora</span>}
+    {!compact && <span>Kisara</span>}
   </a>
 }
 
@@ -284,7 +284,7 @@ type Theme = 'dark' | 'light'
 
 function readTheme(): Theme {
   if (typeof window === 'undefined') return 'dark'
-  const stored = window.localStorage.getItem('pixora-theme')
+  const stored = window.localStorage.getItem('kisara-theme')
   if (stored === 'light' || stored === 'dark') return stored
   return window.matchMedia?.('(prefers-color-scheme: light)').matches ? 'light' : 'dark'
 }
@@ -294,7 +294,7 @@ function ThemeSwitcher() {
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme
-    window.localStorage.setItem('pixora-theme', theme)
+    window.localStorage.setItem('kisara-theme', theme)
     document.querySelector('meta[name="theme-color"]')?.setAttribute('content', theme === 'light' ? '#f4f4ef' : '#0d0d0f')
   }, [theme])
 
@@ -643,7 +643,7 @@ function App() {
     if (!file) return
 
     try {
-      const project = await openPixoraProject(file)
+      const project = await openKisaraProject(file)
       const nextImages: UploadedImage[] = []
       try {
         for (const imageFile of project.images) {
@@ -686,7 +686,7 @@ function App() {
   async function saveProject() {
     if (!images.length || !activeImage || isProcessing) return
     try {
-      const projectBlob = await createPixoraProject(images.map((image) => ({
+      const projectBlob = await createKisaraProject(images.map((image) => ({
         file: image.file,
         name: image.file.name,
         type: image.file.type,
@@ -700,8 +700,8 @@ function App() {
         exportName,
         settings,
       })
-      const safeName = projectName.trim().replace(/[\\/:*?"<>|]+/g, '-') || 'pixora-project'
-      downloadBlob(projectBlob, `${safeName}.pixora`)
+      const safeName = projectName.trim().replace(/[\\/:*?"<>|]+/g, '-') || 'kisara-image-toolkit-project'
+      downloadBlob(projectBlob, `${safeName}.kisara`)
     } catch {
       setError(t('projectSaveError'))
     }
@@ -875,7 +875,7 @@ function App() {
         ? 'image/png'
         : getOutputMimeType(settings.outputFormat, activeImage.file.type)
     const extension = extensionForType(mimeType).toLowerCase()
-    const safeName = exportName.trim().replace(/[\\/:*?"<>|]+/g, '-') || 'pixora-export'
+    const safeName = exportName.trim().replace(/[\\/:*?"<>|]+/g, '-') || 'kisara-export'
     downloadBlob(blob, `${safeName}.${extension}`)
   }
 
@@ -1007,7 +1007,7 @@ function App() {
     if (!controller.signal.aborted && completed > 0) {
       try {
         const zipBlob = await zip.generateAsync({ type: 'blob', compression: 'STORE' })
-        downloadBlob(zipBlob, 'pixora-export.zip')
+        downloadBlob(zipBlob, 'kisara-export.zip')
       } catch {
         setBatchError('The ZIP file could not be created in this browser.')
       }
@@ -1188,7 +1188,7 @@ function Landing(props: UploadProps) {
         <div className="hero-glow" />
         <div className="format-card format-card-top"><span className="format-dot dot-lime" /><span>Self-hosted jobs</span><strong>Temporary files</strong></div>
         <UploadZone {...props} />
-        <input ref={props.projectInput} className="visually-hidden" type="file" accept=".pixora,application/zip" onChange={props.onProjectFileChange} />
+        <input ref={props.projectInput} className="visually-hidden" type="file" accept=".kisara,application/zip" onChange={props.onProjectFileChange} />
         <div className="format-card format-card-bottom"><span className="mini-stack"><i /><i /><i /></span><span>Works with your files</span><strong>PNG · JPG · AVIF</strong></div>
       </div>
     </section>
@@ -1210,15 +1210,15 @@ function InfoPage({ page }: { page: 'features' | 'privacy' }) {
         <a className={!isFeatures ? 'is-current' : ''} href="./?page=privacy">{t('privacy')}</a>
         <a href="https://github.com/padrosum" target="_blank" rel="noreferrer">{t('github')} <Icon name="arrow" size={14} /></a>
       </nav>
-      <div className="info-nav-actions"><ThemeSwitcher /><LanguageSwitcher /><a className="button button-secondary info-back" href="./">{t('openPixora')} <Icon name="arrow" size={14} /></a></div>
+      <div className="info-nav-actions"><ThemeSwitcher /><LanguageSwitcher /><a className="button button-secondary info-back" href="./">{t('openKisara')} <Icon name="arrow" size={14} /></a></div>
     </header>
     <section className="info-hero" aria-labelledby="info-title">
       <a className="info-back-link" href="./"><Icon name="arrow" size={14} /> {t('backWorkspace')}</a>
-      <p className="eyebrow"><span className="eyebrow-line" /> Pixora / {isFeatures ? t('features') : t('privacy')}</p>
+      <p className="eyebrow"><span className="eyebrow-line" /> Kisara / {isFeatures ? t('features') : t('privacy')}</p>
       <h1 id="info-title">{isFeatures ? <>{t('featuresPageTitle')}<br /><em>{t('featuresPageAccent')}</em></> : <>{t('privacyPageTitle')}<br /><em>{t('privacyPageAccent')}</em></>}</h1>
       <p className="info-lead">{isFeatures ? t('featuresLead') : t('privacyLead')}</p>
     </section>
-    {isFeatures ? <section className="info-grid" aria-label="Pixora features">
+    {isFeatures ? <section className="info-grid" aria-label="Kisara features">
       <InfoCard index="01" title={t('featureCore')} text={t('featureCoreText')} icon="expand" />
       <InfoCard index="02" title={t('featureEdit')} text={t('featureEditText')} icon="sun" />
       <InfoCard index="03" title={t('featureAdvanced')} text={t('featureAdvancedText')} icon="layers" />
@@ -1229,9 +1229,9 @@ function InfoPage({ page }: { page: 'features' | 'privacy' }) {
        <InfoCard index="08" title={t('featureProjects')} text={t('featureProjectsText')} icon="folder" />
        <InfoCard index="09" title={t('featurePrivacy')} text={t('featurePrivacyText')} icon="shield" />
        <InfoCard index="10" title={t('featureFree')} text={t('featureFreeText')} icon="check" />
-    </section> : <section className="privacy-content" aria-label="Pixora privacy policy">
+    </section> : <section className="privacy-content" aria-label="Kisara privacy policy">
       <div className="privacy-statement"><span className="privacy-mark"><Icon name="lock" size={22} /></span><div><p className="section-kicker">{t('privacyShort')}</p><h2>{t('privacyShortTitle')}</h2><p>{t('privacyShortText')}</p></div></div>
-       <div className="privacy-columns"><div><p className="section-kicker">{t('whatPixoraDoes')}</p><ul><li>{t('privacyDoes1')}</li><li>{t('privacyDoes2')}</li><li>{t('privacyDoes3')}</li><li>{t('privacyDoes4')}</li><li>{t('privacyDoes5')}</li></ul></div><div><p className="section-kicker">{t('whatPixoraDoesNot')}</p><ul><li>{t('privacyNot1')}</li><li>{t('privacyNot2')}</li><li>{t('privacyNot3')}</li><li>{t('privacyNot4')}</li></ul></div></div>
+       <div className="privacy-columns"><div><p className="section-kicker">{t('whatKisaraDoes')}</p><ul><li>{t('privacyDoes1')}</li><li>{t('privacyDoes2')}</li><li>{t('privacyDoes3')}</li><li>{t('privacyDoes4')}</li><li>{t('privacyDoes5')}</li></ul></div><div><p className="section-kicker">{t('whatKisaraDoesNot')}</p><ul><li>{t('privacyNot1')}</li><li>{t('privacyNot2')}</li><li>{t('privacyNot3')}</li><li>{t('privacyNot4')}</li></ul></div></div>
        <div className="privacy-facts"><article><span className="section-kicker">01</span><h3>{t('privacyMethodTitle')}</h3><p>{t('privacyMethodText')}</p></article><article><span className="section-kicker">02</span><h3>{t('privacyStorageTitle')}</h3><p>{t('privacyStorageText')}</p></article><article><span className="section-kicker">03</span><h3>{t('privacyNetworkTitle')}</h3><p>{t('privacyNetworkText')}</p></article></div>
        <div className="privacy-note"><Icon name="spark" size={17} /><p>{t('aiPrivacyNote')}</p></div>
     </section>}
@@ -1421,7 +1421,7 @@ function Workspace({ images, activeImage, activeTool, analysis, base64Data, batc
     </div>
     {error && <div className="workspace-error" role="alert" aria-live="assertive"><Icon name="close" size={15} /> {error}</div>}
     <input ref={fileInput} className="visually-hidden" type="file" accept={ACCEPTED_TYPES.join(',')} multiple onChange={onFileChange} />
-    <input ref={projectInput} className="visually-hidden" type="file" accept=".pixora,application/zip" onChange={onProjectFileChange} />
+    <input ref={projectInput} className="visually-hidden" type="file" accept=".kisara,application/zip" onChange={onProjectFileChange} />
     <button className="mobile-add" type="button" onClick={() => fileInput.current?.click()} aria-label="Add image"><Icon name="plus" size={21} /></button>
   </main>
 }

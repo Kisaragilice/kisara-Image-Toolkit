@@ -1,4 +1,4 @@
-/** Browser client for the Pixora FastAPI job API. */
+/** Browser client for the Kisara FastAPI job API. */
 
 const rawBase = (import.meta.env.VITE_API_BASE_URL as string | undefined) ?? '/api'
 export const API_BASE = rawBase.replace(/\/+$/, '')

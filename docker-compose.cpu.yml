@@ -1,11 +1,12 @@
-# CPU-only override for hosts without an NVIDIA GPU.
+# Force CPU inference on any host.
 #
 # Usage:
 #   docker compose -f docker-compose.yml -f docker-compose.cpu.yml up -d --build
 #
-# The GPU worker still runs, but Real-ESRGAN uses Mesa lavapipe (Vulkan CPU)
-# instead of a physical GPU. This is real neural-network inference, just slower;
-# it is not a Lanczos resize disguised as AI.
+# A normal `docker compose up` already works without an NVIDIA GPU. Use this
+# override to force Mesa lavapipe (Vulkan CPU) even when a GPU is available.
+# This is real neural-network inference, just slower; it is not a Lanczos resize
+# disguised as AI.
 services:
   backend:
     environment:

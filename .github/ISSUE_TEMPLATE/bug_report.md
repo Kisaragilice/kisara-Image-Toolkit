@@ -1,6 +1,6 @@
 ---
 name: Bug report
-about: Report a reproducible problem in Pixora
+about: Report a reproducible problem in Kisara
 title: "[Bug] "
 labels: bug
 assignees: ''

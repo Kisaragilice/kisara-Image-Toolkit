@@ -1,8 +1,8 @@
 import JSZip from 'jszip'
 import type { ImageSettings } from './image-processing'
 
-export const PIXORA_PROJECT_FORMAT = 'pixora-project'
-export const PIXORA_PROJECT_VERSION = 1
+export const KISARA_PROJECT_FORMAT = 'kisara-image-toolkit-project'
+export const KISARA_PROJECT_VERSION = 1
 
 export type ProjectImage = {
   file: Blob
@@ -13,7 +13,7 @@ export type ProjectImage = {
   height: number
 }
 
-export type PixoraProject = {
+export type KisaraProject = {
   projectName: string
   activeImageIndex: number
   activeTool: string
@@ -23,8 +23,8 @@ export type PixoraProject = {
 }
 
 type ProjectManifest = {
-  format: typeof PIXORA_PROJECT_FORMAT
-  version: typeof PIXORA_PROJECT_VERSION
+  format: typeof KISARA_PROJECT_FORMAT
+  version: typeof KISARA_PROJECT_VERSION
   projectName: string
   activeImageIndex: number
   activeTool: string
@@ -40,14 +40,14 @@ type ProjectManifest = {
   }>
 }
 
-export async function createPixoraProject(
+export async function createKisaraProject(
   images: ProjectImage[],
-  state: Omit<PixoraProject, 'images'>,
+  state: Omit<KisaraProject, 'images'>,
 ): Promise<Blob> {
   const zip = new JSZip()
   const manifest: ProjectManifest = {
-    format: PIXORA_PROJECT_FORMAT,
-    version: PIXORA_PROJECT_VERSION,
+    format: KISARA_PROJECT_FORMAT,
+    version: KISARA_PROJECT_VERSION,
     projectName: state.projectName,
     activeImageIndex: state.activeImageIndex,
     activeTool: state.activeTool,
@@ -104,8 +104,8 @@ function isImageSettings(value: unknown): value is ImageSettings {
 
 function isManifest(value: unknown): value is ProjectManifest {
   if (!isRecord(value)) return false
-  return value.format === PIXORA_PROJECT_FORMAT
-    && value.version === PIXORA_PROJECT_VERSION
+  return value.format === KISARA_PROJECT_FORMAT
+    && value.version === KISARA_PROJECT_VERSION
     && typeof value.projectName === 'string'
     && typeof value.activeImageIndex === 'number'
     && typeof value.activeTool === 'string'
@@ -122,13 +122,13 @@ function isManifest(value: unknown): value is ProjectManifest {
       && typeof image.height === 'number')
 }
 
-export async function openPixoraProject(file: Blob): Promise<PixoraProject> {
+export async function openKisaraProject(file: Blob): Promise<KisaraProject> {
   const zip = await JSZip.loadAsync(await file.arrayBuffer())
   const manifestFile = zip.file('manifest.json')
   if (!manifestFile) throw new Error('The project manifest is missing.')
 
   const parsed: unknown = JSON.parse(await manifestFile.async('string'))
-  if (!isManifest(parsed)) throw new Error('This is not a valid Pixora project.')
+  if (!isManifest(parsed)) throw new Error('This is not a valid Kisara project.')
 
   const images = await Promise.all(parsed.images.map(async (image) => {
     const imageFile = zip.file(image.path)

@@ -1,14 +1,14 @@
-# Pixora Image Toolkit
+# Kisara Image Toolkit
 
 > **Browser-fast editing. Self-hosted CPU/GPU processing. Real AI upscaling.**
 > **Editing cepat di browser. Pemrosesan CPU/GPU milik sendiri. AI upscaling asli.**
 
-Pixora is a self-hosted image toolkit built on the upstream Pixora frontend. Lightweight
+Kisara is a self-hosted image toolkit built on the upstream Pixora frontend. Lightweight
 editing (crop, rotate, flip, brightness, contrast, preview, before/after comparison) stays in
 the browser. Heavy work (compress, resize, convert, OpenCV filters and Real-ESRGAN NCNN
 Vulkan upscaling) runs on your own FastAPI + RQ server.
 
-Pixora adalah image toolkit self-hosted yang dibangun dari frontend Pixora upstream. Editing
+Kisara adalah image toolkit self-hosted yang dibangun dari frontend Pixora upstream. Editing
 ringan tetap berjalan di browser. Pekerjaan berat dijalankan di server FastAPI + RQ milikmu
 sendiri.
 
@@ -52,7 +52,7 @@ Redis (RQ broker)
 
 Persistent volumes:
 
-- `pixora_data` – temporary uploads and result files. Cleaned automatically.
+- `kisara_data` – temporary uploads and result files. Cleaned automatically.
 - `realesrgan_models` – Real-ESRGAN model files, seeded once and reused across rebuilds.
 
 ### Key behavior
@@ -81,7 +81,7 @@ Persistent volumes:
   (Vulkan CPU). This is real inference, but much slower.
 - Node.js is only needed for frontend development without Docker.
 
-### Quick start (GPU server)
+### Quick start (default: CPU or no NVIDIA GPU)
 
 ```bash
 cp .env.example .env
@@ -91,18 +91,30 @@ docker compose up -d --build
 
 Open `http://localhost:8080` (or the port set in `APP_PORT`).
 
+The default Compose file has no NVIDIA device reservation, so it works on CPU-only hosts,
+AMD servers and any machine without the NVIDIA Container Toolkit. Real-ESRGAN uses Mesa
+lavapipe (Vulkan CPU) when no GPU is available. Expect slow inference on CPU.
+
 The backend image downloads the official Real-ESRGAN release once during build. On first start
 the GPU worker copies the bundled models into the `realesrgan_models` volume.
 
-### Quick start (CPU-only host)
+### Quick start (NVIDIA GPU host)
 
 ```bash
 cp .env.example .env
+docker compose -f docker-compose.yml -f docker-compose.gpu.yml up -d --build
+```
+
+The GPU override adds the NVIDIA device reservation and requests the GPU path. Use it only on
+hosts with an NVIDIA GPU, a compatible driver and the NVIDIA Container Toolkit.
+
+### Force CPU inference
+
+```bash
 docker compose -f docker-compose.yml -f docker-compose.cpu.yml up -d --build
 ```
 
-The Compose override removes the NVIDIA device reservation and sets `UPSCALER_DEVICE=cpu`.
-Real-ESRGAN then uses Mesa lavapipe. Expect slow inference on CPU.
+This override sets `UPSCALER_DEVICE=cpu` even when a GPU is available.
 
 ### Common commands
 
@@ -211,8 +223,8 @@ pytest
 Backend tests can also run inside the built image:
 
 ```bash
-docker build -t pixora-backend ./backend
-docker run --rm -v "$PWD/backend:/app" -w /app pixora-backend \
+docker build -t kisara-backend ./backend
+docker run --rm -v "$PWD/backend:/app" -w /app kisara-backend \
   sh -c "pip install -q pytest==8.3.4 httpx==0.28.1 && pytest -q"
 ```
 
@@ -255,8 +267,9 @@ The repository currently passes:
 ├── docker/
 │   └── nginx.conf              Static frontend + /api reverse proxy
 ├── Dockerfile                  Frontend build + Nginx runtime
-├── docker-compose.yml          GPU deployment
-├── docker-compose.cpu.yml      CPU-only override
+├── docker-compose.yml          Default deployment (CPU / no NVIDIA GPU required)
+├── docker-compose.gpu.yml      Optional NVIDIA GPU override
+├── docker-compose.cpu.yml      Optional force-CPU override
 ├── .env.example
 ├── THIRD_PARTY_NOTICES.md
 └── README.md
@@ -264,7 +277,7 @@ The repository currently passes:
 
 ### Security and operations notes
 
-- There is **no authentication**. Run Pixora on a trusted network, or put it behind a reverse
+- There is **no authentication**. Run Kisara on a trusted network, or put it behind a reverse
   proxy / VPN that adds authentication and TLS.
 - Only the frontend port is published. Redis and the workers stay on the internal Compose
   network.
@@ -286,7 +299,7 @@ The repository currently passes:
 
 ### License and upstream
 
-Pixora is Free Software released under **AGPL-3.0**. This repository is derived from the
+Kisara is Free Software released under **AGPL-3.0**. This repository is derived from the
 upstream Pixora project and keeps its UI and local editing work. See
 [`LICENSE`](LICENSE) and [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).
 
@@ -296,7 +309,7 @@ upstream Pixora project and keeps its UI and local editing work. See
 
 ### Ringkasan
 
-Pixora adalah image toolkit self-hosted. Editing ringan di browser, pemrosesan berat di server
+Kisara adalah image toolkit self-hosted. Editing ringan di browser, pemrosesan berat di server
 sendiri:
 
 - **Browser:** crop, rotate, flip, brightness, contrast, preview, perbandingan before/after,
@@ -324,10 +337,10 @@ Browser React/Vite
 
 Volume persisten:
 
-- `pixora_data` – upload dan hasil sementara, dibersihkan otomatis.
+- `kisara_data` – upload dan hasil sementara, dibersihkan otomatis.
 - `realesrgan_models` – model Real-ESRGAN, di-seed sekali dan dipakai ulang.
 
-### Menjalankan dengan Docker (server GPU)
+### Menjalankan dengan Docker (default: CPU / tanpa GPU NVIDIA)
 
 ```bash
 cp .env.example .env
@@ -336,19 +349,31 @@ docker compose up -d --build
 
 Buka `http://localhost:8080` atau port sesuai `APP_PORT`.
 
-Prasyarat GPU: driver NVIDIA dan NVIDIA Container Toolkit. Image backend mengunduh rilis
-resmi Real-ESRGAN saat build; worker GPU menyalin model ke volume persisten saat pertama kali
-start.
+File Compose default tidak melakukan reservasi perangkat NVIDIA, jadi bisa langsung jalan di
+server CPU-only, server AMD, atau mesin tanpa NVIDIA Container Toolkit. Jika tidak ada GPU,
+Real-ESRGAN memakai Mesa lavapipe (Vulkan CPU). AI upscaling tetap asli, tetapi jauh lebih
+lambat.
 
-### Menjalankan tanpa GPU
+Image backend mengunduh rilis resmi Real-ESRGAN saat build; worker GPU menyalin model ke
+volume persisten saat pertama kali start.
+
+### Menjalankan dengan GPU NVIDIA
 
 ```bash
 cp .env.example .env
+docker compose -f docker-compose.yml -f docker-compose.gpu.yml up -d --build
+```
+
+Override GPU menambahkan reservasi perangkat NVIDIA dan meminta jalur GPU. Gunakan hanya di
+host dengan GPU NVIDIA, driver yang kompatibel, dan NVIDIA Container Toolkit.
+
+### Memaksa inferensi CPU
+
+```bash
 docker compose -f docker-compose.yml -f docker-compose.cpu.yml up -d --build
 ```
 
-Override ini menghapus reservasi perangkat NVIDIA dan memakai `UPSCALER_DEVICE=cpu`. AI
-upscaling tetap berjalan dengan lavapipe, tetapi jauh lebih lambat.
+Override ini memakai `UPSCALER_DEVICE=cpu` walaupun GPU tersedia.
 
 ### Perintah penting
 
@@ -460,8 +485,9 @@ backend/app/processors/upscale.py  Real-ESRGAN Vulkan
 backend/tests/       Tes pytest
 Dockerfile           Build frontend + Nginx
 docker/nginx.conf    Proxy statis + /api
-docker-compose.yml   Deployment GPU
-docker-compose.cpu.yml  Override CPU-only
+docker-compose.yml   Deployment default (CPU / tanpa GPU NVIDIA)
+docker-compose.gpu.yml  Override GPU NVIDIA
+docker-compose.cpu.yml  Override paksa CPU
 ```
 
 ### Keamanan dan operasi
@@ -487,6 +513,6 @@ docker-compose.cpu.yml  Override CPU-only
 
 ### Lisensi dan upstream
 
-Pixora adalah Free Software dengan lisensi **AGPL-3.0**. Repositori ini diturunkan dari
+Kisara adalah Free Software dengan lisensi **AGPL-3.0**. Repositori ini diturunkan dari
 proyek Pixora upstream dan mempertahankan UI serta editing lokalnya. Lihat [`LICENSE`](LICENSE)
 dan [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { createPixoraProject, openPixoraProject } from './project'
+import { createKisaraProject, openKisaraProject } from './project'
 import type { ImageSettings } from './image-processing'
 
 const settings: ImageSettings = {
@@ -19,13 +19,13 @@ const settings: ImageSettings = {
   backgroundRemoval: { enabled: false, mode: 'local', threshold: 34, softness: 8 },
 }
 
-describe('Pixora projects', () => {
+describe('Kisara projects', () => {
   it('round-trips project settings and source files locally', async () => {
-    const archive = await createPixoraProject([
+    const archive = await createKisaraProject([
       { file: new Blob(['image-data'], { type: 'image/png' }), name: 'sample.png', type: 'image/png', lastModified: 42, width: 2, height: 1 },
     ], { projectName: 'sample', activeImageIndex: 0, activeTool: 'adjust', exportName: 'edited', settings })
 
-    const project = await openPixoraProject(archive)
+    const project = await openKisaraProject(archive)
     expect(project.projectName).toBe('sample')
     expect(project.activeTool).toBe('adjust')
     expect(project.settings).toEqual(settings)

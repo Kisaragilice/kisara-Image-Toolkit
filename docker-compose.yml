@@ -1,4 +1,4 @@
-name: pixora
+name: kisara-image-toolkit
 
 services:
   redis:
@@ -36,7 +36,7 @@ services:
       UPSCALER_MAX_INPUT_PIXELS: ${UPSCALER_MAX_INPUT_PIXELS:-16000000}
       UPSCALER_MAX_INPUT_SIDE: ${UPSCALER_MAX_INPUT_SIDE:-4096}
     volumes:
-      - pixora_data:/data
+      - kisara_data:/data
       - realesrgan_models:/models:ro
     depends_on:
       redis:
@@ -63,7 +63,7 @@ services:
       JOB_TTL_SECONDS: ${JOB_TTL_SECONDS:-1800}
       CPU_JOB_TIMEOUT_SECONDS: ${CPU_JOB_TIMEOUT_SECONDS:-600}
     volumes:
-      - pixora_data:/data
+      - kisara_data:/data
     depends_on:
       redis:
         condition: service_healthy
@@ -88,21 +88,12 @@ services:
       UPSCALER_CPU_FALLBACK: ${UPSCALER_CPU_FALLBACK:-true}
       UPSCALER_MAX_INPUT_PIXELS: ${UPSCALER_MAX_INPUT_PIXELS:-16000000}
       UPSCALER_MAX_INPUT_SIDE: ${UPSCALER_MAX_INPUT_SIDE:-4096}
-      NVIDIA_VISIBLE_DEVICES: all
-      NVIDIA_DRIVER_CAPABILITIES: all
     volumes:
-      - pixora_data:/data
+      - kisara_data:/data
       - realesrgan_models:/models
     depends_on:
       redis:
         condition: service_healthy
-    deploy:
-      resources:
-        reservations:
-          devices:
-            - driver: nvidia
-              count: all
-              capabilities: [gpu]
 
   frontend:
     build:
@@ -117,5 +108,5 @@ services:
         condition: service_healthy
 
 volumes:
-  pixora_data:
+  kisara_data:
   realesrgan_models:

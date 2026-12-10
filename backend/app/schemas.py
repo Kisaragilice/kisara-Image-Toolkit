@@ -1,4 +1,4 @@
-"""Request/response schemas for the Pixora API."""
+"""Request/response schemas for the Kisara API."""
 
 from __future__ import annotations
 

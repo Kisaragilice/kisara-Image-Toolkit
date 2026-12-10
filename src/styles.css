@@ -168,7 +168,7 @@ a { color: inherit; text-decoration: none; }
 .server-badge.is-warn > span { background: #f0b84a; }
 .server-badge.is-offline { border-color: rgba(255, 128, 123, .28); }
 .server-badge.is-offline > span { background: var(--danger); }
-.server-badge.is-checking > span { background: var(--text-muted); animation: pixora-pulse 1.2s ease-in-out infinite; }
+.server-badge.is-checking > span { background: var(--text-muted); animation: kisara-pulse 1.2s ease-in-out infinite; }
 .icon-button { display: grid; place-items: center; width: 33px; height: 33px; padding: 0; border: 1px solid transparent; border-radius: 7px; background: transparent; color: var(--text-muted); }
 .icon-button:hover { border-color: var(--border); background: var(--surface); color: var(--text); }
 .icon-button:disabled { cursor: not-allowed; opacity: .35; }
@@ -388,10 +388,10 @@ a { color: inherit; text-decoration: none; }
 .canvas-processing > div:nth-child(2) { display: flex; flex: 1; flex-direction: column; gap: 2px; }
 .canvas-processing strong { color: var(--text-secondary); font-size: 9px; }
 .canvas-processing small { color: var(--accent); font-family: var(--mono); font-size: 8px; }
-.processing-pulse { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 4px rgba(184, 243, 74, .12); animation: pixora-pulse 1.2s ease-in-out infinite; }
+.processing-pulse { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 4px rgba(184, 243, 74, .12); animation: kisara-pulse 1.2s ease-in-out infinite; }
 .canvas-progress-track { flex: 1 0 100%; height: 3px; overflow: hidden; border-radius: 4px; background: var(--border); }
 .canvas-progress-track span { display: block; height: 100%; border-radius: inherit; background: var(--accent); transition: width .25s ease; }
-@keyframes pixora-pulse { 0%, 100% { opacity: .5; transform: scale(.9); } 50% { opacity: 1; transform: scale(1.1); } }
+@keyframes kisara-pulse { 0%, 100% { opacity: .5; transform: scale(.9); } 50% { opacity: 1; transform: scale(1.1); } }
 .preset-options button.is-selected { border-color: rgba(184, 243, 74, .6); background: rgba(184, 243, 74, .08); color: var(--accent); }
 
 /* Light theme surfaces that use explicit dark colors for the workspace. */

@@ -158,7 +158,7 @@ async def lifespan(app: FastAPI):
 app = FastAPI(
     title=settings.app_name,
     version=__version__,
-    description="Asynchronous CPU/GPU image processing for the Pixora image toolkit.",
+    description="Asynchronous CPU/GPU image processing for the Kisara image toolkit.",
     docs_url="/api/docs",
     redoc_url=None,
     openapi_url="/api/openapi.json",

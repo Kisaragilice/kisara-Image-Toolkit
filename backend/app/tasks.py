@@ -1,4 +1,4 @@
-"""RQ worker task that runs one Pixora job."""
+"""RQ worker task that runs one Kisara job."""
 
 from __future__ import annotations
 

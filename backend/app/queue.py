@@ -31,7 +31,7 @@ def queue_for_tool(tool: str) -> str:
 
 
 def cancel_key(job_id: str) -> str:
-    return f"pixora:cancel:{job_id}"
+    return f"kisara:cancel:{job_id}"
 
 
 def request_cancel(job_id: str) -> bool:

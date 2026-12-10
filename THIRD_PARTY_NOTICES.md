@@ -1,6 +1,6 @@
 # Third-Party Notices
 
-Pixora combines the upstream browser frontend with a self-hosted FastAPI/OpenCV/Real-ESRGAN
+Kisara combines the upstream browser frontend with a self-hosted FastAPI/OpenCV/Real-ESRGAN
 processing stack. The main third-party components are listed below. Always review the exact
 license text shipped with each package or release before redistributing a build.
 
@@ -48,7 +48,7 @@ license text shipped with each package or release before redistributing a build.
 - Model files are stored in the `realesrgan_models` Docker volume and are reused between
   container rebuilds.
 
-## Upstream Pixora
+## Upstream Attribution
 
 This repository is derived from the upstream Pixora frontend. The project is distributed
 under **AGPL-3.0**; see [`LICENSE`](LICENSE). Keep the AGPL notice and corresponding source

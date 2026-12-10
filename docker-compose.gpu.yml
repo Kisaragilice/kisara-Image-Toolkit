@@ -1,0 +1,26 @@
+# Optional NVIDIA GPU override.
+#
+# Usage:
+#   docker compose -f docker-compose.yml -f docker-compose.gpu.yml up -d --build
+#
+# Only use this on hosts with an NVIDIA GPU, a compatible driver and the NVIDIA
+# Container Toolkit installed. The default docker-compose.yml works on CPU-only
+# hosts (including AMD servers) and on hosts without the NVIDIA runtime.
+services:
+  backend:
+    environment:
+      UPSCALER_DEVICE: gpu
+
+  worker-gpu:
+    environment:
+      UPSCALER_DEVICE: gpu
+      UPSCALER_CPU_FALLBACK: "true"
+      NVIDIA_VISIBLE_DEVICES: all
+      NVIDIA_DRIVER_CAPABILITIES: all
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]

@@ -1,6 +1,6 @@
 {
-  "name": "Pixora — Self-hosted image toolkit",
-  "short_name": "Pixora",
+  "name": "Kisara Image Toolkit — Self-hosted image toolkit",
+  "short_name": "Kisara",
   "description": "Browser editing plus self-hosted OpenCV and Real-ESRGAN processing.",
   "start_url": "./",
   "scope": "./",

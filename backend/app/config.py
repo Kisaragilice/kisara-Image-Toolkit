@@ -1,4 +1,4 @@
-"""Environment-driven configuration for the Pixora backend.
+"""Environment-driven configuration for the Kisara backend.
 
 All values have safe defaults so the API can start without a .env file in
 development. Docker Compose passes the values from .env.
@@ -35,7 +35,7 @@ def _env_float(name: str, default: float) -> float:
 
 @dataclass(frozen=True)
 class Settings:
-    app_name: str = "Pixora API"
+    app_name: str = "Kisara Image Toolkit API"
     version: str = "1.0.0"
     redis_url: str = "redis://127.0.0.1:6379/0"
     data_dir: Path = Path("/data")
@@ -80,7 +80,7 @@ def get_settings() -> Settings:
         if origin.strip()
     )
     return Settings(
-        app_name=os.getenv("APP_NAME", "Pixora API"),
+        app_name=os.getenv("APP_NAME", "Kisara Image Toolkit API"),
         version=os.getenv("APP_VERSION", "1.0.0"),
         redis_url=os.getenv("REDIS_URL", "redis://127.0.0.1:6379/0"),
         data_dir=Path(os.getenv("DATA_DIR", "/data")),
