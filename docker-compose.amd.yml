@@ -1,0 +1,21 @@
+# Optional AMD GPU override (Vulkan / RADV, no ROCm required).
+#
+# Usage:
+#   docker compose -f docker-compose.yml -f docker-compose.amd.yml up -d --build
+#
+# Tested with an AMD Radeon RX 6600 XT (RDNA2). The worker image already ships
+# Mesa RADV and lavapipe; this override gives the containers access to the host
+# DRM render nodes so Vulkan can use the real GPU instead of CPU lavapipe.
+services:
+  backend:
+    devices:
+      - /dev/dri:/dev/dri
+    environment:
+      UPSCALER_DEVICE: ${UPSCALER_DEVICE:-auto}
+
+  worker-gpu:
+    devices:
+      - /dev/dri:/dev/dri
+    environment:
+      UPSCALER_DEVICE: gpu
+      UPSCALER_CPU_FALLBACK: "true"

@@ -75,8 +75,10 @@ Persistent volumes:
 ### Requirements
 
 - Docker Engine + Docker Compose v2.
-- For GPU inference: an NVIDIA GPU, a compatible driver and
+- For NVIDIA GPU inference: an NVIDIA GPU, a compatible driver and
   [NVIDIA Container Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/).
+- For AMD GPU inference: an AMD GPU supported by Mesa RADV and `/dev/dri` exposed to Docker.
+  No ROCm install is required because Real-ESRGAN uses Vulkan.
 - For CPU-only inference: no GPU is required; the same neural network runs on Mesa lavapipe
   (Vulkan CPU). This is real inference, but much slower.
 - Node.js is only needed for frontend development without Docker.
@@ -107,6 +109,26 @@ docker compose -f docker-compose.yml -f docker-compose.gpu.yml up -d --build
 
 The GPU override adds the NVIDIA device reservation and requests the GPU path. Use it only on
 hosts with an NVIDIA GPU, a compatible driver and the NVIDIA Container Toolkit.
+
+### Quick start (AMD GPU host)
+
+```bash
+cp .env.example .env
+docker compose -f docker-compose.yml -f docker-compose.amd.yml up -d --build
+```
+
+This override passes `/dev/dri` into the containers and requests the Vulkan GPU path. The
+backend image already includes Mesa RADV, so an RX 6600 XT and other supported AMD cards work
+without ROCm. Check it with:
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.amd.yml exec worker-gpu \
+  sh -c 'vulkaninfo --summary | grep -E "deviceName|deviceType"'
+curl -s http://localhost:8080/api/health
+```
+
+`gpu_available` should be `true` and the device list should contain your Radeon GPU instead of
+only `llvmpipe`.
 
 ### Force CPU inference
 
@@ -269,6 +291,7 @@ The repository currently passes:
 ├── Dockerfile                  Frontend build + Nginx runtime
 ├── docker-compose.yml          Default deployment (CPU / no NVIDIA GPU required)
 ├── docker-compose.gpu.yml      Optional NVIDIA GPU override
+├── docker-compose.amd.yml      Optional AMD GPU (Vulkan/RADV) override
 ├── docker-compose.cpu.yml      Optional force-CPU override
 ├── .env.example
 ├── THIRD_PARTY_NOTICES.md
@@ -366,6 +389,26 @@ docker compose -f docker-compose.yml -f docker-compose.gpu.yml up -d --build
 
 Override GPU menambahkan reservasi perangkat NVIDIA dan meminta jalur GPU. Gunakan hanya di
 host dengan GPU NVIDIA, driver yang kompatibel, dan NVIDIA Container Toolkit.
+
+### Menjalankan dengan GPU AMD
+
+```bash
+cp .env.example .env
+docker compose -f docker-compose.yml -f docker-compose.amd.yml up -d --build
+```
+
+Override ini meneruskan `/dev/dri` ke container dan memakai jalur GPU Vulkan. Image backend
+sudah berisi Mesa RADV, jadi RX 6600 XT dan kartu AMD lain yang didukung bisa langsung dipakai
+tanpa ROCm. Cek dengan:
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.amd.yml exec worker-gpu \
+  sh -c 'vulkaninfo --summary | grep -E "deviceName|deviceType"'
+curl -s http://localhost:8080/api/health
+```
+
+`gpu_available` harus `true` dan daftar device harus menampilkan GPU Radeon, bukan hanya
+`llvmpipe`.
 
 ### Memaksa inferensi CPU
 
@@ -487,6 +530,7 @@ Dockerfile           Build frontend + Nginx
 docker/nginx.conf    Proxy statis + /api
 docker-compose.yml   Deployment default (CPU / tanpa GPU NVIDIA)
 docker-compose.gpu.yml  Override GPU NVIDIA
+docker-compose.amd.yml  Override GPU AMD (Vulkan/RADV)
 docker-compose.cpu.yml  Override paksa CPU
 ```
 
