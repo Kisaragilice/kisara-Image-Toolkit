@@ -62,13 +62,14 @@ class Settings:
     removal_model: str = "isnet-general-use"
     removal_device: str = "auto"
     removal_threads: int = 4
-    removal_max_input_side: int = 4096
+    removal_max_input_side: int = 8192
     removal_detail_pass: bool = True
     removal_dark_threshold: float = 0.40
+    removal_alpha_blackpoint: float = 0.25
     removal_tile: int = 1024
     removal_tile_band: int = 128
     removal_tile_stride: int = 640
-    removal_max_tiles: int = 24
+    removal_max_tiles: int = 48
 
     @property
     def upload_dir(self) -> Path:
@@ -119,11 +120,12 @@ def get_settings() -> Settings:
         removal_model=os.getenv("REMOVAL_MODEL", "isnet-general-use"),
         removal_device=os.getenv("REMOVAL_DEVICE", "auto").strip().lower(),
         removal_threads=_env_int("REMOVAL_THREADS", 4),
-        removal_max_input_side=_env_int("REMOVAL_MAX_INPUT_SIDE", 4096),
+        removal_max_input_side=_env_int("REMOVAL_MAX_INPUT_SIDE", 8192),
         removal_detail_pass=_env_bool("REMOVAL_DETAIL_PASS", True),
         removal_dark_threshold=_env_float("REMOVAL_DARK_THRESHOLD", 0.40),
+        removal_alpha_blackpoint=_env_float("REMOVAL_ALPHA_BLACKPOINT", 0.25),
         removal_tile=_env_int("REMOVAL_TILE", 1024),
         removal_tile_band=_env_int("REMOVAL_TILE_BAND", 128),
         removal_tile_stride=_env_int("REMOVAL_TILE_STRIDE", 640),
-        removal_max_tiles=_env_int("REMOVAL_MAX_TILES", 24),
+        removal_max_tiles=_env_int("REMOVAL_MAX_TILES", 48),
     )

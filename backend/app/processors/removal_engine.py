@@ -141,6 +141,7 @@ def removal_status() -> dict:
         "refinement": "guided-filter",
         "detail_pass": settings.removal_detail_pass,
         "dark_threshold": settings.removal_dark_threshold,
+        "alpha_blackpoint": settings.removal_alpha_blackpoint,
     }
 
 
@@ -484,8 +485,11 @@ def refine_alpha(
     smooth = _guided_filter(guide, prob, radius, 1e-3)
     # Unsharp the soft transition slightly so hair keeps a crisp core.
     smooth = smooth + 0.4 * (smooth - cv2.GaussianBlur(smooth, (0, 0), radius / 2))
-    # Remove low-alpha fringe that would otherwise read as a halo.
-    smooth = np.clip((smooth - 0.10) / 0.90, 0.0, 1.0)
+    # Remove low-alpha fringe that would otherwise read as a halo. Background
+    # pixels the network mislabels as faint foreground are pushed fully to 0
+    # instead of surviving as a coloured outline on a new backdrop.
+    blackpoint = min(0.45, max(0.0, get_settings().removal_alpha_blackpoint))
+    smooth = np.clip((smooth - blackpoint) / (1.0 - blackpoint), 0.0, 1.0)
 
     binary = (prob >= 0.5).astype(np.uint8)
     kernel = np.ones((band * 2 + 1, band * 2 + 1), np.uint8)

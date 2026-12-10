@@ -77,3 +77,36 @@ def test_tile_starts_cover_the_full_length() -> None:
     assert starts[-1] + 1024 == 2000
     assert all(b > a for a, b in zip(starts, starts[1:]))
     assert _tile_starts(512, tile=1024, stride=640) == [0]
+
+
+def test_refine_alpha_blackpoint_removes_low_alpha_fringe() -> None:
+    # A soft background region (alpha ~0.2) must become fully transparent so it
+    # cannot render as a coloured halo on a dark backdrop.
+    height = width = 96
+    rgb = np.full((height, width, 3), 250, dtype=np.uint8)  # bright backdrop
+    rgb[24:72, 24:72] = (30, 30, 30)  # dark subject
+    prob = np.full((height, width), 0.05, dtype=np.float32)
+    prob[24:72, 24:72] = 1.0
+    prob[20:28, 20:76] = 0.2  # fringe above the subject
+
+    alpha = refine_alpha(prob, alpha_matting=True, rgb=rgb)
+
+    assert alpha[20:24, 30:60].max() < 0.05
+    assert alpha[48, 48] > 0.95
+
+
+def test_refine_alpha_accepts_custom_blackpoint(monkeypatch) -> None:
+    from app.config import get_settings
+
+    monkeypatch.setenv("REMOVAL_ALPHA_BLACKPOINT", "0.40")
+    get_settings.cache_clear()
+    height = width = 64
+    rgb = np.full((height, width, 3), 200, dtype=np.uint8)
+    prob = np.zeros((height, width), dtype=np.float32)
+    prob[16:48, 16:48] = 1.0
+    prob[12:16, 20:44] = 0.35
+
+    alpha = refine_alpha(prob, alpha_matting=True, rgb=rgb)
+
+    assert alpha[12:14, 24:40].max() < 0.08
+    get_settings.cache_clear()

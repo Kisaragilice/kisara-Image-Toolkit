@@ -193,13 +193,14 @@ Copy `.env.example` to `.env`. The most important values:
 | `REMOVAL_MODEL` | `isnet-general-use` | Background-removal model converted to NCNN at build time (`isnet-general-use`, `u2net`, `u2netp`) |
 | `REMOVAL_DEVICE` | `auto` | `auto` (hardware Vulkan when available), `vulkan`, or `cpu` |
 | `REMOVAL_THREADS` | `4` | NCNN CPU threads for the fallback path |
-| `REMOVAL_MAX_INPUT_SIDE` | `4096` | Background-removal input longest-side limit |
+| `REMOVAL_MAX_INPUT_SIDE` | `8192` | Background-removal input longest-side limit |
 | `REMOVAL_DETAIL_PASS` | `true` | Re-run the network on boundary tiles for hair/fine detail |
 | `REMOVAL_DARK_THRESHOLD` | `0.40` | Images with lower mean luminance also get a contrast/CLAHE segmentation pass |
+| `REMOVAL_ALPHA_BLACKPOINT` | `0.25` | Alpha values below this are treated as background to remove coloured fringe/halo |
 | `REMOVAL_TILE` | `1024` | Detail-pass crop size (pixels) |
 | `REMOVAL_TILE_BAND` | `128` | Boundary band width that the detail pass may refine |
 | `REMOVAL_TILE_STRIDE` | `640` | Detail-pass tile overlap stride (pixels) |
-| `REMOVAL_MAX_TILES` | `24` | Skip the detail pass when it would need more tiles than this |
+| `REMOVAL_MAX_TILES` | `48` | Skip the detail pass when it would need more tiles than this |
 
 `REALESRGAN_MODELS_DIR` is `realesrgan_models` inside Compose. The API reports the actual
 available models; the UI model list is populated from `/api/health`.
