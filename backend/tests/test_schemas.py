@@ -32,4 +32,5 @@ def test_options_defaults_are_safe() -> None:
     assert options.threshold_method == "otsu"
     assert options.scale == 2
     assert options.alpha_matting is False
-    assert "background-removal" in CPU_TOOLS
+    assert "background-removal" in GPU_TOOLS
+    assert "background-removal" not in CPU_TOOLS

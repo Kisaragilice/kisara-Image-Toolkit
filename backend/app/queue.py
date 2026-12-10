@@ -27,7 +27,7 @@ def get_queues() -> dict[str, Queue]:
 
 
 def queue_for_tool(tool: str) -> str:
-    return "gpu" if tool == "ai-upscale" else "cpu"
+    return "gpu" if tool in {"ai-upscale", "background-removal"} else "cpu"
 
 
 def cancel_key(job_id: str) -> str:

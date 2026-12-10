@@ -18,17 +18,29 @@ export const SERVER_CPU_TOOLS: ServerCpuTool[] = [
   'denoise',
   'threshold',
   'sharpen',
-  'background-removal',
 ]
 
 export const AI_UPSCALE_TOOL = 'ai-upscale'
-export const SERVER_TOOLS = new Set<string>([...SERVER_CPU_TOOLS, AI_UPSCALE_TOOL])
+export const BACKGROUND_REMOVAL_TOOL = 'background-removal'
+// Both AI tools run on the GPU worker. Background removal uses NCNN Vulkan
+// with a CPU fallback, so it no longer competes with CPU-queue jobs.
+export const SERVER_GPU_TOOLS = [AI_UPSCALE_TOOL, BACKGROUND_REMOVAL_TOOL]
+export const SERVER_TOOLS = new Set<string>([...SERVER_CPU_TOOLS, ...SERVER_GPU_TOOLS])
 
 export function isServerTool(tool: string): boolean {
   return SERVER_TOOLS.has(tool)
 }
 
 export function isGpuTool(tool: string): boolean {
+  return tool === AI_UPSCALE_TOOL || tool === BACKGROUND_REMOVAL_TOOL
+}
+
+/**
+ * AI upscaling is expensive, so it only starts when the user explicitly asks.
+ * Background removal auto-runs like the other server tools once a base render
+ * is ready.
+ */
+export function requiresManualTrigger(tool: string): boolean {
   return tool === AI_UPSCALE_TOOL
 }
 

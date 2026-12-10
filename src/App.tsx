@@ -44,6 +44,7 @@ import {
   defaultServerOptions,
   isGpuTool,
   isServerTool,
+  requiresManualTrigger,
   type ServerToolOptions,
 } from './lib/server-tools'
 
@@ -506,7 +507,7 @@ function App() {
     if (!isServerTool(activeTool) || !activeImage) return
     if (!serverBase || serverBase.imageId !== activeImage.id) return
 
-    const isAi = isGpuTool(activeTool)
+    const isAi = requiresManualTrigger(activeTool)
     if (isAi) {
       // AI upscaling is expensive: only start when the user explicitly asks.
       if (upscaleNonce === lastAiNonceRef.current) return
@@ -1396,7 +1397,7 @@ function Workspace({ images, activeImage, activeTool, analysis, base64Data, batc
         </section>
       <aside className="settings-panel" aria-label={`${translatedTool} settings`}>
          <div className="settings-heading"><div><span className="settings-kicker">{t(translationKey(currentTool.section))}</span><h2>{translatedTool}</h2></div><span className="panel-indicator" aria-hidden="true"><Icon name={serverMode ? (isGpuTool(activeTool) ? 'gpu' : 'cpu') : 'layers'} size={15} /></span></div>
-         {serverMode && <div className={`server-context-strip ${isGpuTool(activeTool) ? 'is-gpu' : ''}`}><Icon name={isGpuTool(activeTool) ? 'gpu' : 'cpu'} size={14} /><span><strong>{isGpuTool(activeTool) ? t('gpuProcessing') : t('cpuProcessing')}</strong><small>{isGpuTool(activeTool) ? t('gpuProcessingHint') : t('cpuProcessingHint')}</small></span></div>}
+         {serverMode && <div className={`server-context-strip ${isGpuTool(activeTool) ? 'is-gpu' : ''}`}><Icon name={isGpuTool(activeTool) ? 'gpu' : 'cpu'} size={14} /><span><strong>{isGpuTool(activeTool) ? t('gpuProcessing') : t('cpuProcessing')}</strong><small>{activeTool === 'background-removal' ? t('serverRemovalProcessingHint') : isGpuTool(activeTool) ? t('gpuProcessingHint') : t('cpuProcessingHint')}</small></span></div>}
          {activeTool === 'compress' && <CompressSettings settings={settings} outputSize={outputSize} activeImage={activeImage} onSettingsChange={onSettingsChange} onSmartOptimize={onSmartOptimize} />}
          {activeTool === 'resize' && <ResizeSettings settings={settings} onDimensionChange={onDimensionChange} onScaleChange={onScaleChange} onSettingsChange={onSettingsChange} />}
          {activeTool === 'canvas' && <CanvasSettings settings={settings} onSettingsChange={onSettingsChange} onDimensionChange={onDimensionChange} />}
@@ -1830,9 +1831,10 @@ function ServerBackgroundSettings({ options, health, healthError, onOptionsChang
   const removal = health?.removal
   const available = removal?.available ?? false
   const device = removal?.device ?? 'cpu'
+  const deviceLabel = device === 'vulkan' || device === 'cuda' || device === 'rocm' ? 'GPU' : 'CPU'
   return <div className="settings-content">
     <p className="settings-intro">{t('serverRemovalIntro')}</p>
-    <div className="local-ai-card"><Icon name="wand" size={16} /><div><strong>{available ? `${removal?.engine ?? 'u2netp'} · ${device.toUpperCase()}` : t('serverRemovalUnavailable')}</strong><small>{available ? t('serverRemovalHint') : (healthError || t('serverRemovalUnavailableHint'))}</small></div></div>
+    <div className="local-ai-card"><Icon name="wand" size={16} /><div><strong>{available ? `${removal?.model ?? 'isnet-general-use'} · ${deviceLabel}` : t('serverRemovalUnavailable')}</strong><small>{available ? t('serverRemovalHint') : (healthError || t('serverRemovalUnavailableHint'))}</small></div></div>
     <span className="field-label">{t('alphaMatting')}</span>
     <div className="ai-mode-options"><button className={!options.removalAlphaMatting ? 'is-selected' : ''} type="button" onClick={() => onOptionsChange({ removalAlphaMatting: false })}>{t('off')}</button><button className={options.removalAlphaMatting ? 'is-selected' : ''} type="button" onClick={() => onOptionsChange({ removalAlphaMatting: true })}>{t('on')}</button></div>
     <div className="local-ai-card"><Icon name="check" size={16} /><div><strong>{t('transparentOutput')}</strong><small>{t('serverRemovalOutputHint')}</small></div></div>

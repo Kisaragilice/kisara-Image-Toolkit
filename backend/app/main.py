@@ -244,11 +244,17 @@ async def create_job(
                 detail="AI upscaler is not available. Check the model volume and worker logs.",
             )
 
-    if tool == "background-removal" and parsed_options.format not in {"png", "webp"}:
-        raise HTTPException(
-            status_code=422,
-            detail="Background removal supports transparent PNG or WebP output.",
-        )
+    if tool == "background-removal":
+        if parsed_options.format not in {"png", "webp"}:
+            raise HTTPException(
+                status_code=422,
+                detail="Background removal supports transparent PNG or WebP output.",
+            )
+        if not removal_status()["available"]:
+            raise HTTPException(
+                status_code=503,
+                detail="Background removal is not available. Rebuild the backend image to install the model.",
+            )
 
     queue_name = queue_for_tool(tool)
     try:

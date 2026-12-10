@@ -1,4 +1,70 @@
 # syntax=docker/dockerfile:1
+
+# ---------------------------------------------------------------------------
+# Build onnx2ncnn (a small C++ tool from the ncnn source tree). The prebuilt
+# ncnn release zip does not include it, and background-removal models must be
+# converted from ONNX to the ncnn param/bin format at build time.
+# ---------------------------------------------------------------------------
+FROM debian:bookworm-slim AS onnx2ncnn-build
+
+ARG NCNN_VERSION=20261020
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+        ca-certificates \
+        curl \
+        unzip \
+        cmake \
+        build-essential \
+        libprotobuf-dev \
+        protobuf-compiler \
+    && rm -rf /var/lib/apt/lists/*
+
+RUN set -eux; \
+    curl -fL --retry 4 --retry-delay 3 \
+        "https://github.com/Tencent/ncnn/releases/download/${NCNN_VERSION}/ncnn-${NCNN_VERSION}-full-source.zip" \
+        -o /tmp/ncnn.zip; \
+    mkdir -p /tmp/ncnn; \
+    unzip -q /tmp/ncnn.zip -d /tmp/ncnn; \
+    rm -f /tmp/ncnn.zip; \
+    grep -q 'add_subdirectory(onnx)' /tmp/ncnn/tools/CMakeLists.txt \
+        || echo 'add_subdirectory(onnx)' >> /tmp/ncnn/tools/CMakeLists.txt
+
+RUN cmake -S /tmp/ncnn -B /tmp/ncnn/build \
+        -DCMAKE_BUILD_TYPE=Release \
+        -DNCNN_VULKAN=OFF \
+        -DNCNN_BUILD_EXAMPLES=OFF \
+        -DNCNN_BUILD_BENCHMARK=OFF \
+        -DNCNN_BUILD_TESTS=OFF \
+    && cmake --build /tmp/ncnn/build --target onnx2ncnn -j"$(nproc)" \
+    && install -m 0755 /tmp/ncnn/build/tools/onnx/onnx2ncnn /onnx2ncnn
+
+# ---------------------------------------------------------------------------
+# Convert the rembg ONNX checkpoint to ncnn. This stage is discarded; only the
+# resulting .param/.bin/.json files are copied into the runtime image.
+# ---------------------------------------------------------------------------
+FROM python:3.12-slim-bookworm AS removal-models
+
+ARG REMOVAL_MODEL=isnet-general-use
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ca-certificates libprotobuf32 \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY --from=onnx2ncnn-build /onnx2ncnn /usr/local/bin/onnx2ncnn
+COPY docker/prepare-removal-model.py /usr/local/bin/prepare-removal-model.py
+
+RUN pip install --no-cache-dir onnx onnxsim \
+    && python /usr/local/bin/prepare-removal-model.py \
+        --model "$REMOVAL_MODEL" \
+        --output-dir /opt/removal/models \
+        --onnx2ncnn /usr/local/bin/onnx2ncnn \
+    && test -f "/opt/removal/models/${REMOVAL_MODEL}.param" \
+    && test -f "/opt/removal/models/${REMOVAL_MODEL}.bin"
+
+# ---------------------------------------------------------------------------
+# Runtime image
+# ---------------------------------------------------------------------------
 FROM python:3.12-slim-bookworm
 
 ARG REALESRGAN_VERSION=0.2.5.0
@@ -9,7 +75,8 @@ ENV PYTHONUNBUFFERED=1 \
     PIP_NO_CACHE_DIR=1 \
     DEBIAN_FRONTEND=noninteractive \
     NVIDIA_VISIBLE_DEVICES=all \
-    NVIDIA_DRIVER_CAPABILITIES=all
+    NVIDIA_DRIVER_CAPABILITIES=all \
+    REMOVAL_MODEL_DIR=/opt/removal/models
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
@@ -30,12 +97,9 @@ WORKDIR /app
 COPY requirements.txt ./
 RUN pip install --no-cache-dir -r requirements.txt
 
-# Bake the small U^2-Net background-removal checkpoint into the image so jobs
-# never download a model at request time.
-ENV U2NET_HOME=/opt/rembg
-RUN mkdir -p "$U2NET_HOME" \
-    && python -c "from rembg import new_session; new_session('u2netp')" \
-    && test -f "$U2NET_HOME/u2netp.onnx"
+# Bake the NCNN background-removal model (converted in the stage above) into
+# the image so jobs never download anything at request time.
+COPY --from=removal-models /opt/removal /opt/removal
 
 # The official Real-ESRGAN NCNN Vulkan release bundles the executable and all
 # three models. The worker entrypoint copies them into the persistent volume.

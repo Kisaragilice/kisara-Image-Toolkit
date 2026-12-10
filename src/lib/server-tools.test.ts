@@ -1,12 +1,14 @@
 import { describe, expect, it } from 'vitest'
 import {
   AI_UPSCALE_TOOL,
+  BACKGROUND_REMOVAL_TOOL,
   SERVER_CPU_TOOLS,
   browserBaseSettings,
   buildServerOptions,
   defaultServerOptions,
   isGpuTool,
   isServerTool,
+  requiresManualTrigger,
 } from './server-tools'
 import type { ImageSettings } from './image-processing'
 
@@ -31,8 +33,16 @@ describe('server tool routing', () => {
     expect(isServerTool(AI_UPSCALE_TOOL)).toBe(true)
     expect(isGpuTool(AI_UPSCALE_TOOL)).toBe(true)
     expect(isServerTool('background-removal')).toBe(true)
+    expect(isGpuTool('background-removal')).toBe(true)
+    expect(isServerTool(BACKGROUND_REMOVAL_TOOL)).toBe(true)
     expect(isServerTool('remove-background')).toBe(false)
     expect(isServerTool('crop')).toBe(false)
+  })
+
+  it('only AI upscaling requires an explicit manual trigger', () => {
+    expect(requiresManualTrigger(AI_UPSCALE_TOOL)).toBe(true)
+    expect(requiresManualTrigger(BACKGROUND_REMOVAL_TOOL)).toBe(false)
+    expect(requiresManualTrigger('compress')).toBe(false)
   })
 })
 

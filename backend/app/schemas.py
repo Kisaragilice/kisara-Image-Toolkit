@@ -19,9 +19,10 @@ CPU_TOOLS = {
     "denoise",
     "threshold",
     "sharpen",
-    "background-removal",
 }
-GPU_TOOLS = {"ai-upscale"}
+# Background removal now runs on the GPU worker (NCNN Vulkan) so it shares the
+# GPU with Real-ESRGAN and never competes for VRAM with a CPU-queue copy.
+GPU_TOOLS = {"ai-upscale", "background-removal"}
 ALL_TOOLS = CPU_TOOLS | GPU_TOOLS
 
 

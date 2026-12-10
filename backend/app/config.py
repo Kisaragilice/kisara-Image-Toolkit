@@ -59,7 +59,9 @@ class Settings:
     upscaler_cpu_fallback: bool = True
     upscaler_max_input_pixels: int = 16_000_000
     upscaler_max_input_side: int = 4096
-    removal_model: str = "u2netp"
+    removal_model: str = "isnet-general-use"
+    removal_device: str = "auto"
+    removal_threads: int = 4
     removal_max_input_side: int = 4096
 
     @property
@@ -108,6 +110,8 @@ def get_settings() -> Settings:
         upscaler_cpu_fallback=_env_bool("UPSCALER_CPU_FALLBACK", True),
         upscaler_max_input_pixels=_env_int("UPSCALER_MAX_INPUT_PIXELS", 16_000_000),
         upscaler_max_input_side=_env_int("UPSCALER_MAX_INPUT_SIDE", 4096),
-        removal_model=os.getenv("REMOVAL_MODEL", "u2netp"),
+        removal_model=os.getenv("REMOVAL_MODEL", "isnet-general-use"),
+        removal_device=os.getenv("REMOVAL_DEVICE", "auto").strip().lower(),
+        removal_threads=_env_int("REMOVAL_THREADS", 4),
         removal_max_input_side=_env_int("REMOVAL_MAX_INPUT_SIDE", 4096),
     )

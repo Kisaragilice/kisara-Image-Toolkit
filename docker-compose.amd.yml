@@ -13,6 +13,7 @@ services:
     environment:
       UPSCALER_DEVICE: ${UPSCALER_DEVICE:-auto}
       REALESRGAN_MAX_TILE: ${REALESRGAN_MAX_TILE:-256}
+      REMOVAL_DEVICE: ${REMOVAL_DEVICE:-auto}
 
   worker-gpu:
     devices:
@@ -21,3 +22,4 @@ services:
       UPSCALER_DEVICE: gpu
       UPSCALER_CPU_FALLBACK: "true"
       REALESRGAN_MAX_TILE: ${REALESRGAN_MAX_TILE:-256}
+      REMOVAL_DEVICE: ${REMOVAL_DEVICE:-auto}

@@ -25,7 +25,7 @@ di server FastAPI + RQ milikmu sendiri.
 | --- | --- | --- |
 | Browser editing | Crop, rotate, flip, brightness, contrast, saturation, exposure, hue, temperature, blur, grayscale, sepia, invert, pixelate, vignette | Browser Canvas / Web Worker |
 | Server CPU | Compress, resize, convert, grayscale, histogram equalize (CLAHE), denoise (non-local means), threshold (Otsu/fixed/adaptive), sharpen (unsharp mask) | FastAPI + RQ `cpu` worker, OpenCV + Pillow |
-| Server AI background removal | Transparent PNG/WebP cutouts with optional alpha matting | RQ `cpu` worker, U^2-Net (`u2netp`) via ONNX Runtime |
+| Server AI background removal | Transparent PNG/WebP cutouts with despeckle, hole-fill and optional edge refinement | RQ `gpu` worker, ISNet converted to NCNN (Vulkan GPU, CPU fallback) |
 | Server GPU | Real-ESRGAN NCNN Vulkan 2x / 4x upscaling | RQ `gpu` worker, `realesrgan-ncnn-vulkan` |
 | Browser AI (kept for offline/private use) | Local color cutout and on-device AI cutout (`@imgly/background-removal`) | Browser WebGPU/WASM |
 | Workflow | Drag and drop, paste, multi-image queue, batch ZIP, before/after slider, dark/light theme, progress and cancel, temporary files | Browser + server |
@@ -45,8 +45,8 @@ Nginx (static frontend + /api reverse proxy)
 FastAPI (validation, limits, job API)
   ▼
 Redis (RQ broker)
-  ├── worker-cpu  → OpenCV / Pillow jobs + U^2-Net background removal
-  └── worker-gpu  → Real-ESRGAN NCNN Vulkan job
+  ├── worker-cpu  → OpenCV / Pillow jobs
+  └── worker-gpu  → Real-ESRGAN NCNN Vulkan + ISNet background removal
                       ├── physical Vulkan GPU (NVIDIA / AMD RADV)
                       └── Mesa lavapipe CPU Vulkan fallback
 ```
@@ -55,8 +55,9 @@ Persistent volumes:
 
 - `kisara_data` – temporary uploads and result files. Cleaned automatically.
 - `realesrgan_models` – Real-ESRGAN model files, seeded once and reused across rebuilds.
-- The `u2netp` background-removal model is baked into the backend image (under `/opt/rembg`),
-  so no request ever downloads a model.
+- The background-removal model is converted from ONNX to NCNN during the image build and
+  baked into the backend image (under `/opt/removal/models`), so no request ever downloads
+  a model.
 
 ### Key behavior
 
@@ -78,9 +79,12 @@ Persistent volumes:
 - One GPU worker runs one AI job at a time (RQ default concurrency `1`). Scale the GPU worker
   only if the card has enough VRAM for parallel inference. Batch exports also run one server
   job at a time and keep per-image status in the UI.
-- Background removal is queued on the CPU worker. ONNX Runtime has no Vulkan execution provider;
-  the upscaler is the part that uses the AMD GPU through Vulkan. If a ROCm/CUDA ONNX Runtime
-  build is installed, the removal session selects it automatically.
+- Background removal runs on the GPU worker with NCNN. ncnn's PyPI wheel supports Vulkan, so on
+  an AMD host the cutout uses the same Mesa RADV stack as the upscaler. On CPU-only hosts (or
+  when Mesa only exposes lavapipe) the exact same network runs on the CPU. `REMOVAL_DEVICE=auto`
+  picks a hardware Vulkan device and skips software rasterizers.
+- The mask is post-processed before encoding: small foreground specks are removed, small
+  enclosed holes are filled, and the optional edge refinement blurs/tightens the transition.
 
 ### Requirements
 
@@ -178,7 +182,9 @@ Copy `.env.example` to `.env`. The most important values:
 | `REALESRGAN_THREADS` | `2:2:2` | NCNN load/proc/save threads |
 | `UPSCALER_MAX_INPUT_PIXELS` | `16000000` | AI input pixel limit |
 | `UPSCALER_MAX_INPUT_SIDE` | `4096` | AI input longest-side limit |
-| `REMOVAL_MODEL` | `u2netp` | Background-removal ONNX model (baked into the image) |
+| `REMOVAL_MODEL` | `isnet-general-use` | Background-removal model converted to NCNN at build time (`isnet-general-use`, `u2net`, `u2netp`) |
+| `REMOVAL_DEVICE` | `auto` | `auto` (hardware Vulkan when available), `vulkan`, or `cpu` |
+| `REMOVAL_THREADS` | `4` | NCNN CPU threads for the fallback path |
 | `REMOVAL_MAX_INPUT_SIDE` | `4096` | Background-removal input longest-side limit |
 
 `REALESRGAN_MODELS_DIR` is `realesrgan_models` inside Compose. The API reports the actual
@@ -303,8 +309,13 @@ loaded.
 
 **Background removal says unavailable**
 
-Rebuild the backend image (`docker compose build --no-cache backend worker-cpu`) so `rembg`
-and `u2netp.onnx` are baked in. Check `/api/health` → `removal.available`.
+Rebuild the backend image (`docker compose build --no-cache backend worker-gpu`) so the
+NCNN model is converted and baked in. `REMOVAL_MODEL` is a build argument, so changing it
+requires a rebuild. Check `/api/health` → `removal.available` and `removal.device`.
+
+On an AMD host, `removal.device` should be `vulkan` once `/dev/dri` is mapped into
+`backend` and `worker-gpu`. If it reports `cpu`, ncnn either sees only Mesa lavapipe or no
+Vulkan device; the exact same network still runs on the CPU.
 
 **Temporary files seem to disappear**
 
@@ -375,9 +386,9 @@ so long GPU jobs are not interrupted. Increase the TTL if you need a longer down
 - Browser batch export processes server jobs sequentially to avoid flooding the queue; each
   image has its own queued/processing/success/failed status and result details.
 - The local/on-device background-removal model is still downloaded by the browser on first use.
-  The server option requires the backend image rebuild so the U^2-Net model is present.
-- Background removal runs on the CPU even on AMD hosts, because ONNX Runtime does not expose a
-  Vulkan execution provider. The Real-ESRGAN upscaler does use the AMD GPU through Vulkan.
+  The server option uses an NCNN model converted and baked into the backend image at build time.
+- Server background removal uses the GPU worker (NCNN Vulkan) and falls back to CPU inference
+  when no hardware Vulkan device is available.
 
 ### License and upstream
 
@@ -413,15 +424,16 @@ Browser React/Vite
   → Nginx (frontend statis + proxy /api)
   → FastAPI (validasi + API job)
   → Redis/RQ
-      ├── worker-cpu  (OpenCV/Pillow + U^2-Net background removal)
-      └── worker-gpu  (Real-ESRGAN NCNN Vulkan, GPU fisik / lavapipe CPU)
+      ├── worker-cpu  (OpenCV/Pillow)
+      └── worker-gpu  (Real-ESRGAN NCNN Vulkan + ISNet background removal, GPU fisik / lavapipe CPU)
 ```
 
 Volume persisten:
 
 - `kisara_data` – upload dan hasil sementara, dibersihkan otomatis.
 - `realesrgan_models` – model Real-ESRGAN, di-seed sekali dan dipakai ulang.
-- Model `u2netp` untuk background removal sudah dibundel di image backend (`/opt/rembg`).
+- Model background removal dikonversi dari ONNX ke NCNN saat build dan dibundel di image
+  backend (`/opt/removal/models`), jadi tidak ada unduhan model saat request.
 
 ### Menjalankan dengan Docker (default: CPU / tanpa GPU NVIDIA)
 
@@ -613,9 +625,9 @@ docker-compose.cpu.yml  Override paksa CPU
 - Opsi 2x menjalankan inferensi 4x asli lalu downscale LANCZOS, karena model NCNN yang
   dibundel adalah 4x.
 - Output AVIF bergantung pada plugin Pillow AVIF dan `avifenc` di image backend.
-- Background removal server berjalan di CPU karena ONNX Runtime tidak menyediakan provider
-  Vulkan. Upscaler Real-ESRGAN tetap memakai GPU AMD lewat Vulkan. Cutout lokal dan AI
-  on-device di browser tetap tersedia.
+- Background removal server berjalan di worker GPU memakai NCNN Vulkan dan otomatis memakai
+  CPU bila tidak ada perangkat Vulkan hardware. Upscaler Real-ESRGAN dan cutout memakai stack
+  Mesa RADV yang sama. Cutout lokal dan AI on-device di browser tetap tersedia.
 - Batch export memproses job server satu per satu agar antrean tidak dibanjiri; setiap gambar
   memiliki status dan detail hasil sendiri.
 - Output AI upscale divalidasi agar tidak mengembalikan file putih/kosong. Hasil yang hampir

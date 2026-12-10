@@ -11,9 +11,11 @@ services:
   backend:
     environment:
       UPSCALER_DEVICE: cpu
+      REMOVAL_DEVICE: cpu
 
   worker-gpu:
     deploy: !reset {}
     environment:
       UPSCALER_DEVICE: cpu
       UPSCALER_CPU_FALLBACK: "true"
+      REMOVAL_DEVICE: cpu

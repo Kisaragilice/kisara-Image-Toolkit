@@ -14,6 +14,8 @@ services:
   backend:
     build:
       context: ./backend
+      args:
+        REMOVAL_MODEL: ${REMOVAL_MODEL:-isnet-general-use}
     restart: unless-stopped
     environment:
       REDIS_URL: ${REDIS_URL:-redis://redis:6379/0}
@@ -34,7 +36,9 @@ services:
       REALESRGAN_THREADS: ${REALESRGAN_THREADS:-2:2:2}
       UPSCALER_DEVICE: ${UPSCALER_DEVICE:-auto}
       UPSCALER_CPU_FALLBACK: ${UPSCALER_CPU_FALLBACK:-true}
-      REMOVAL_MODEL: ${REMOVAL_MODEL:-u2netp}
+      REMOVAL_MODEL: ${REMOVAL_MODEL:-isnet-general-use}
+      REMOVAL_DEVICE: ${REMOVAL_DEVICE:-auto}
+      REMOVAL_THREADS: ${REMOVAL_THREADS:-4}
       REMOVAL_MAX_INPUT_SIDE: ${REMOVAL_MAX_INPUT_SIDE:-4096}
       UPSCALER_MAX_INPUT_PIXELS: ${UPSCALER_MAX_INPUT_PIXELS:-16000000}
       UPSCALER_MAX_INPUT_SIDE: ${UPSCALER_MAX_INPUT_SIDE:-4096}
@@ -54,6 +58,8 @@ services:
   worker-cpu:
     build:
       context: ./backend
+      args:
+        REMOVAL_MODEL: ${REMOVAL_MODEL:-isnet-general-use}
     restart: unless-stopped
     command: ["/app/docker/worker-cpu.sh"]
     healthcheck:
@@ -65,7 +71,9 @@ services:
       MAX_IMAGE_SIDE: ${MAX_IMAGE_SIDE:-12000}
       JOB_TTL_SECONDS: ${JOB_TTL_SECONDS:-1800}
       CPU_JOB_TIMEOUT_SECONDS: ${CPU_JOB_TIMEOUT_SECONDS:-600}
-      REMOVAL_MODEL: ${REMOVAL_MODEL:-u2netp}
+      REMOVAL_MODEL: ${REMOVAL_MODEL:-isnet-general-use}
+      REMOVAL_DEVICE: ${REMOVAL_DEVICE:-auto}
+      REMOVAL_THREADS: ${REMOVAL_THREADS:-4}
       REMOVAL_MAX_INPUT_SIDE: ${REMOVAL_MAX_INPUT_SIDE:-4096}
     volumes:
       - kisara_data:/data
@@ -76,6 +84,8 @@ services:
   worker-gpu:
     build:
       context: ./backend
+      args:
+        REMOVAL_MODEL: ${REMOVAL_MODEL:-isnet-general-use}
     restart: unless-stopped
     command: ["/app/docker/worker-gpu.sh"]
     healthcheck:
@@ -92,7 +102,9 @@ services:
       REALESRGAN_THREADS: ${REALESRGAN_THREADS:-2:2:2}
       UPSCALER_DEVICE: ${UPSCALER_DEVICE:-auto}
       UPSCALER_CPU_FALLBACK: ${UPSCALER_CPU_FALLBACK:-true}
-      REMOVAL_MODEL: ${REMOVAL_MODEL:-u2netp}
+      REMOVAL_MODEL: ${REMOVAL_MODEL:-isnet-general-use}
+      REMOVAL_DEVICE: ${REMOVAL_DEVICE:-auto}
+      REMOVAL_THREADS: ${REMOVAL_THREADS:-4}
       REMOVAL_MAX_INPUT_SIDE: ${REMOVAL_MAX_INPUT_SIDE:-4096}
       UPSCALER_MAX_INPUT_PIXELS: ${UPSCALER_MAX_INPUT_PIXELS:-16000000}
       UPSCALER_MAX_INPUT_SIDE: ${UPSCALER_MAX_INPUT_SIDE:-4096}
