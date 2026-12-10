@@ -6,11 +6,11 @@
 Kisara is a self-hosted image toolkit built on the upstream Pixora frontend. Lightweight
 editing (crop, rotate, flip, brightness, contrast, preview, before/after comparison) stays in
 the browser. Heavy work (compress, resize, convert, OpenCV filters and Real-ESRGAN NCNN
-Vulkan upscaling) runs on your own FastAPI + RQ server.
+Vulkan upscaling and U^2-Net background removal) runs on your own FastAPI + RQ server.
 
 Kisara adalah image toolkit self-hosted yang dibangun dari frontend Pixora upstream. Editing
-ringan tetap berjalan di browser. Pekerjaan berat dijalankan di server FastAPI + RQ milikmu
-sendiri.
+ringan tetap berjalan di browser. Pekerjaan berat (termasuk AI background removal) dijalankan
+di server FastAPI + RQ milikmu sendiri.
 
 - [English](#english)
 - [Bahasa Indonesia](#bahasa-indonesia)
@@ -25,8 +25,9 @@ sendiri.
 | --- | --- | --- |
 | Browser editing | Crop, rotate, flip, brightness, contrast, saturation, exposure, hue, temperature, blur, grayscale, sepia, invert, pixelate, vignette | Browser Canvas / Web Worker |
 | Server CPU | Compress, resize, convert, grayscale, histogram equalize (CLAHE), denoise (non-local means), threshold (Otsu/fixed/adaptive), sharpen (unsharp mask) | FastAPI + RQ `cpu` worker, OpenCV + Pillow |
+| Server AI background removal | Transparent PNG/WebP cutouts with optional alpha matting | RQ `cpu` worker, U^2-Net (`u2netp`) via ONNX Runtime |
 | Server GPU | Real-ESRGAN NCNN Vulkan 2x / 4x upscaling | RQ `gpu` worker, `realesrgan-ncnn-vulkan` |
-| Browser AI (kept from upstream) | Local background cutout (`@imgly/background-removal`) | Browser WebGPU/WASM |
+| Browser AI (kept for offline/private use) | Local color cutout and on-device AI cutout (`@imgly/background-removal`) | Browser WebGPU/WASM |
 | Workflow | Drag and drop, paste, multi-image queue, batch ZIP, before/after slider, dark/light theme, progress and cancel, temporary files | Browser + server |
 
 There are **no mock buttons** and **no fake upscaler**. The 2x option runs the real 4x
@@ -44,9 +45,9 @@ Nginx (static frontend + /api reverse proxy)
 FastAPI (validation, limits, job API)
   ▼
 Redis (RQ broker)
-  ├── worker-cpu  → OpenCV / Pillow job
+  ├── worker-cpu  → OpenCV / Pillow jobs + U^2-Net background removal
   └── worker-gpu  → Real-ESRGAN NCNN Vulkan job
-                      ├── physical Vulkan GPU (NVIDIA)
+                      ├── physical Vulkan GPU (NVIDIA / AMD RADV)
                       └── Mesa lavapipe CPU Vulkan fallback
 ```
 
@@ -54,6 +55,8 @@ Persistent volumes:
 
 - `kisara_data` – temporary uploads and result files. Cleaned automatically.
 - `realesrgan_models` – Real-ESRGAN model files, seeded once and reused across rebuilds.
+- The `u2netp` background-removal model is baked into the backend image (under `/opt/rembg`),
+  so no request ever downloads a model.
 
 ### Key behavior
 
@@ -68,9 +71,16 @@ Persistent volumes:
 - The PWA service worker never caches `/api/` responses.
 - No account system, image history or permanent user image storage.
 - AI upscaling is explicit: it starts only when the user clicks **Run AI upscale**. CPU tools
-  run automatically after a short debounce.
+  (including server background removal) run automatically after a short debounce.
+- The AI upscaler verifies that the GPU output is not a blank/near-uniform image. If a broken
+  Vulkan driver or an out-of-VRAM tile produces white/black output, the job retries on the CPU
+  Vulkan fallback instead of returning a blank file.
 - One GPU worker runs one AI job at a time (RQ default concurrency `1`). Scale the GPU worker
-  only if the card has enough VRAM for parallel inference.
+  only if the card has enough VRAM for parallel inference. Batch exports also run one server
+  job at a time and keep per-image status in the UI.
+- Background removal is queued on the CPU worker. ONNX Runtime has no Vulkan execution provider;
+  the upscaler is the part that uses the AMD GPU through Vulkan. If a ROCm/CUDA ONNX Runtime
+  build is installed, the removal session selects it automatically.
 
 ### Requirements
 
@@ -78,7 +88,8 @@ Persistent volumes:
 - For NVIDIA GPU inference: an NVIDIA GPU, a compatible driver and
   [NVIDIA Container Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/).
 - For AMD GPU inference: an AMD GPU supported by Mesa RADV and `/dev/dri` exposed to Docker.
-  No ROCm install is required because Real-ESRGAN uses Vulkan.
+  No ROCm install is required because Real-ESRGAN uses Vulkan. Background removal uses ONNX
+  Runtime on the CPU (U^2-Net is small and fast).
 - For CPU-only inference: no GPU is required; the same neural network runs on Mesa lavapipe
   (Vulkan CPU). This is real inference, but much slower.
 - Node.js is only needed for frontend development without Docker.
@@ -166,13 +177,15 @@ Copy `.env.example` to `.env`. The most important values:
 | `REALESRGAN_THREADS` | `2:2:2` | NCNN load/proc/save threads |
 | `UPSCALER_MAX_INPUT_PIXELS` | `16000000` | AI input pixel limit |
 | `UPSCALER_MAX_INPUT_SIDE` | `4096` | AI input longest-side limit |
+| `REMOVAL_MODEL` | `u2netp` | Background-removal ONNX model (baked into the image) |
+| `REMOVAL_MAX_INPUT_SIDE` | `4096` | Background-removal input longest-side limit |
 
 `REALESRGAN_MODELS_DIR` is `realesrgan_models` inside Compose. The API reports the actual
 available models; the UI model list is populated from `/api/health`.
 
 ### API
 
-- `GET /api/health` – Redis/queue status, limits and upscaler diagnostics.
+- `GET /api/health` – Redis/queue status, limits, upscaler and background-removal diagnostics.
 - `GET /api/tools` – available CPU/GPU tools.
 - `POST /api/jobs` – multipart upload with `file`, `tool` and JSON `options`.
 - `GET /api/jobs/{id}` – status, progress, stage, error and result metadata.
@@ -252,9 +265,50 @@ docker run --rm -v "$PWD/backend:/app" -w /app kisara-backend \
 
 The repository currently passes:
 
-- Frontend: 18 Vitest tests, 3 Playwright end-to-end tests, TypeScript typecheck, ESLint and
+- Frontend: 23 Vitest tests, 4 Playwright end-to-end tests, TypeScript typecheck, ESLint and
   production build.
-- Backend: 22 pytest tests covering CPU algorithms, validation, cleanup and options.
+- Backend: 26 pytest tests covering CPU algorithms, validation, cleanup, options, blank-output
+  detection and background-removal safeguards.
+
+### Troubleshooting
+
+**AI upscale returns a white/blank image**
+
+- The backend now validates the raw Real-ESRGAN output. A near-uniform result is treated as a
+  failed GPU render and retried with the CPU Vulkan fallback (`UPSCALER_CPU_FALLBACK=true`).
+- Check `docker compose logs worker-gpu` for `realesrgan-ncnn-vulkan` errors or Vulkan device
+  loss. Confirm `gpu_available=true` and the expected Radeon device in `/api/health`.
+- If the GPU path keeps failing, set `UPSCALER_DEVICE=cpu` to force the real neural network on
+  Mesa lavapipe while you fix the driver.
+- The frontend rejects empty, HTML, or undecodable result downloads before previewing/exporting.
+
+**The frontend shows “Server offline” or 502 after a redeploy**
+
+Nginx resolves `backend:8000` per request using Docker DNS. Recreate the stack with
+`docker compose up -d --build`; if a reverse proxy in front of Kisara caches DNS, restart it.
+
+**AMD GPU is not detected**
+
+Expose `/dev/dri` with `docker-compose.amd.yml`, then check:
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.amd.yml exec worker-gpu \
+  sh -c 'vulkaninfo --summary | grep -E "deviceName|deviceType"'
+```
+
+`llvmpipe` means the GPU is not visible and the CPU fallback is active. Verify the user running
+Docker can access `/dev/dri/renderD*` (`render` group) and that the host kernel has `amdgpu`
+loaded.
+
+**Background removal says unavailable**
+
+Rebuild the backend image (`docker compose build --no-cache backend worker-cpu`) so `rembg`
+and `u2netp.onnx` are baked in. Check `/api/health` → `removal.available`.
+
+**Temporary files seem to disappear**
+
+That is intentional. Results expire after `JOB_TTL_SECONDS`; uploads use a longer grace period
+so long GPU jobs are not interrupted. Increase the TTL if you need a longer download window.
 
 ### Directory structure
 
@@ -279,6 +333,7 @@ The repository currently passes:
 │   │   ├── storage.py          Upload validation, temp storage, cleanup
 │   │   └── processors/
 │   │       ├── cpu.py          OpenCV/Pillow CPU algorithms
+│   │       ├── background.py   U^2-Net server background removal
 │   │       ├── upscale.py      Real-ESRGAN NCNN Vulkan subprocess
 │   │       └── common.py       Image loading/encoding helpers
 │   ├── docker/                 Worker entrypoints and model seeding
@@ -316,9 +371,12 @@ The repository currently passes:
 - The 2x option is a real 4x inference followed by a LANCZOS downscale, because the bundled
   NCNN model is 4x.
 - AVIF output depends on the Pillow AVIF plugin and `avifenc` in the backend image.
-- Browser batch export processes server jobs sequentially to avoid flooding the queue.
-- The local background removal model is still downloaded by the browser on first use; server
-  AI background removal remains a Phase 2 item and is intentionally not implemented.
+- Browser batch export processes server jobs sequentially to avoid flooding the queue; each
+  image has its own queued/processing/success/failed status and result details.
+- The local/on-device background-removal model is still downloaded by the browser on first use.
+  The server option requires the backend image rebuild so the U^2-Net model is present.
+- Background removal runs on the CPU even on AMD hosts, because ONNX Runtime does not expose a
+  Vulkan execution provider. The Real-ESRGAN upscaler does use the AMD GPU through Vulkan.
 
 ### License and upstream
 
@@ -338,7 +396,7 @@ sendiri:
 - **Browser:** crop, rotate, flip, brightness, contrast, preview, perbandingan before/after,
   drag-and-drop dan paste.
 - **Server CPU:** compress, resize, convert, grayscale, histogram equalization (CLAHE),
-  denoise, thresholding dan sharpening dengan OpenCV/Pillow.
+  denoise, thresholding, sharpening, serta background removal AI (U^2-Net) dengan output PNG/WebP transparan.
 - **Server GPU:** upscaling Real-ESRGAN NCNN Vulkan 2x/4x yang asli. Jika GPU tidak tersedia,
   jaringan yang sama dijalankan lewat Mesa lavapipe (Vulkan CPU). Tidak ada upscaler palsu.
 - **UI:** kategori tools, tema gelap/terang, progres, pembatalan, unduh hasil, notifikasi
@@ -354,14 +412,15 @@ Browser React/Vite
   → Nginx (frontend statis + proxy /api)
   → FastAPI (validasi + API job)
   → Redis/RQ
-      ├── worker-cpu  (OpenCV/Pillow)
-      └── worker-gpu  (Real-ESRGAN NCNN Vulkan)
+      ├── worker-cpu  (OpenCV/Pillow + U^2-Net background removal)
+      └── worker-gpu  (Real-ESRGAN NCNN Vulkan, GPU fisik / lavapipe CPU)
 ```
 
 Volume persisten:
 
 - `kisara_data` – upload dan hasil sementara, dibersihkan otomatis.
 - `realesrgan_models` – model Real-ESRGAN, di-seed sekali dan dipakai ulang.
+- Model `u2netp` untuk background removal sudah dibundel di image backend (`/opt/rembg`).
 
 ### Menjalankan dengan Docker (default: CPU / tanpa GPU NVIDIA)
 
@@ -510,7 +569,7 @@ npm run e2e
 cd backend && pytest
 ```
 
-Hasil saat ini: 18 tes Vitest, 3 tes E2E Playwright dan 22 tes backend lulus; typecheck, lint
+Hasil saat ini: 23 tes Vitest, 4 tes E2E Playwright dan 26 tes backend lulus; typecheck, lint
 dan production build juga lulus.
 
 ### Struktur direktori
@@ -523,8 +582,9 @@ src/lib/api.ts       Client API job FastAPI
 src/lib/server-tools.ts  Routing tool server dan payload
 backend/app/main.py  Endpoint FastAPI
 backend/app/tasks.py Task RQ, progres, cancel
-backend/app/processors/cpu.py      Algoritma CPU
-backend/app/processors/upscale.py  Real-ESRGAN Vulkan
+backend/app/processors/cpu.py         Algoritma CPU
+backend/app/processors/background.py  Background removal U^2-Net
+backend/app/processors/upscale.py     Real-ESRGAN Vulkan
 backend/tests/       Tes pytest
 Dockerfile           Build frontend + Nginx
 docker/nginx.conf    Proxy statis + /api
@@ -551,9 +611,13 @@ docker-compose.cpu.yml  Override paksa CPU
 - Opsi 2x menjalankan inferensi 4x asli lalu downscale LANCZOS, karena model NCNN yang
   dibundel adalah 4x.
 - Output AVIF bergantung pada plugin Pillow AVIF dan `avifenc` di image backend.
-- AI background removal di server belum diimplementasikan (Phase 2). Cutout lokal di browser
-  tetap tersedia.
-- Batch export memproses job server satu per satu agar antrean tidak dibanjiri.
+- Background removal server berjalan di CPU karena ONNX Runtime tidak menyediakan provider
+  Vulkan. Upscaler Real-ESRGAN tetap memakai GPU AMD lewat Vulkan. Cutout lokal dan AI
+  on-device di browser tetap tersedia.
+- Batch export memproses job server satu per satu agar antrean tidak dibanjiri; setiap gambar
+  memiliki status dan detail hasil sendiri.
+- Output AI upscale divalidasi agar tidak mengembalikan file putih/kosong. Hasil yang hampir
+  seragam dianggap gagal dan dicoba ulang dengan fallback CPU Vulkan.
 
 ### Lisensi dan upstream
 

@@ -7,6 +7,7 @@ export type ServerCpuTool =
   | 'denoise'
   | 'threshold'
   | 'sharpen'
+  | 'background-removal'
 
 export const SERVER_CPU_TOOLS: ServerCpuTool[] = [
   'compress',
@@ -17,6 +18,7 @@ export const SERVER_CPU_TOOLS: ServerCpuTool[] = [
   'denoise',
   'threshold',
   'sharpen',
+  'background-removal',
 ]
 
 export const AI_UPSCALE_TOOL = 'ai-upscale'
@@ -42,6 +44,8 @@ export type ServerToolOptions = {
   upscaleTile: number
   upscaleFormat: 'png' | 'jpeg' | 'webp' | 'avif'
   upscaleQuality: number
+  removalAlphaMatting: boolean
+  removalQuality: number
 }
 
 export const defaultServerOptions: ServerToolOptions = {
@@ -56,6 +60,8 @@ export const defaultServerOptions: ServerToolOptions = {
   upscaleTile: 256,
   upscaleFormat: 'png',
   upscaleQuality: 92,
+  removalAlphaMatting: true,
+  removalQuality: 92,
 }
 
 export type ServerOptionPayload = {
@@ -73,6 +79,7 @@ export type ServerOptionPayload = {
   scale?: 2 | 4
   model?: string
   tile?: number
+  alpha_matting?: boolean
 }
 
 function serverFormat(outputFormat: string): 'png' | 'jpeg' | 'webp' | 'avif' {
@@ -152,6 +159,12 @@ export function buildServerOptions(
         scale: extras.upscaleScale,
         model: extras.upscaleModel,
         tile: extras.upscaleTile,
+      }
+    case 'background-removal':
+      return {
+        format: settings.outputFormat === 'image/webp' ? 'webp' : 'png',
+        quality: extras.removalQuality,
+        alpha_matting: extras.removalAlphaMatting,
       }
     default:
       return base

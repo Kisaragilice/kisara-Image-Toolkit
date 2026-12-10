@@ -23,6 +23,32 @@ class ProcessingError(RuntimeError):
     pass
 
 
+class BlankOutputError(ProcessingError):
+    """The AI engine returned an empty/near-uniform image."""
+
+
+def _image_is_blank(path: Path) -> bool:
+    """Detect a near-uniform output (all white/black) from a failed GPU run."""
+    try:
+        with Image.open(path) as image:
+            image.load()
+            array = np.asarray(image.convert("RGBA"), dtype=np.float32)
+    except Exception:
+        return True
+    if array.size == 0:
+        return True
+    # A real photo/illustration has visible variance. A driver failure or an
+    # out-of-VRAM tile often produces an almost perfectly uniform image.
+    # Alpha is included so transparent logos are not mistaken for blank output.
+    # Use the spatial variance of luminance, not variance across colour
+    # channels, so a solid coloured image still counts as flat.
+    luminance = array[:, :, :3].mean(axis=2)
+    rgb_std = float(luminance.std())
+    alpha_std = float(array[:, :, 3].std())
+    return max(rgb_std, alpha_std) < 0.75
+
+
+
 class JobCanceled(ProcessingError):
     pass
 

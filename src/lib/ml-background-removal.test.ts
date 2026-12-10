@@ -7,6 +7,6 @@ describe('ML background removal metadata', () => {
   })
 
   it('resolves model assets against the deployed application path', () => {
-    expect(getModelPublicPath('./', 'https://padrosum.uk/kisara/')).toBe('https://padrosum.uk/kisara/models/background-removal/')
+    expect(getModelPublicPath('./', 'https://example.com/kisara/')).toBe('https://example.com/kisara/models/background-removal/')
   })
 })

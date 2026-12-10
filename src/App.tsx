@@ -34,6 +34,7 @@ import {
   downloadJobResult,
   fetchHealth,
   waitForJob,
+  assertDecodableImage,
   type Health,
   type ServerJobState,
 } from './lib/api'
@@ -90,7 +91,7 @@ type UploadedImage = {
   height: number
 }
 type BatchStatus = 'queued' | 'processing' | 'success' | 'failed' | 'cancelled'
-type BatchItem = { id: string; name: string; status: BatchStatus; error?: string }
+type BatchItem = { id: string; name: string; status: BatchStatus; error?: string; detail?: string }
 type CropHandle = 'nw' | 'n' | 'ne' | 'e' | 'se' | 's' | 'sw' | 'w'
 type ServerPhase = 'idle' | 'queued' | 'processing' | 'success' | 'error' | 'cancelled'
 type ServerResult = {
@@ -138,6 +139,7 @@ const tools: Tool[] = [
   { id: 'github-preview', label: 'GitHub social preview', icon: 'github', section: 'Social / Web' },
   { id: 'og-image', label: 'Open Graph image', icon: 'globe', section: 'Social / Web' },
   { id: 'ai-upscale', label: 'AI Upscaler', icon: 'gpu', section: 'AI' },
+  { id: 'background-removal', label: 'AI Background Remover', icon: 'wand', section: 'AI' },
   { id: 'remove-background', label: 'Remove background', icon: 'wand', section: 'AI' },
   { id: 'export', label: 'Export', icon: 'download', section: 'Export' },
 ]
@@ -335,7 +337,7 @@ function App() {
   const [batchError, setBatchError] = useState('')
   const [analysis, setAnalysis] = useState<ImageAnalysis | null>(null)
   const [base64Data, setBase64Data] = useState('')
-  const [pickedColor, setPickedColor] = useState('#b8f34a')
+  const [pickedColor, setPickedColor] = useState('#f5c542')
   const [projectName, setProjectName] = useState('untitled-project')
   const [serverBase, setServerBase] = useState<{ imageId: string; blob: Blob } | null>(null)
   const [serverResult, setServerResult] = useState<ServerResult | null>(null)
@@ -378,7 +380,7 @@ function App() {
     setMlStage('')
     setAnalysis(null)
     setBase64Data('')
-    setPickedColor('#b8f34a')
+    setPickedColor('#f5c542')
     serverAbortRef.current?.abort()
     serverJobIdRef.current = null
     setServerBase(null)
@@ -552,6 +554,8 @@ function App() {
           setServerProgress(98)
           setServerStage('Downloading result')
           const blob = await downloadJobResult(finalState.download_url, controller.signal)
+          if (controller.signal.aborted) return
+          await assertDecodableImage(blob)
           if (controller.signal.aborted) return
           const result: ServerResult = {
             blob,
@@ -936,6 +940,7 @@ function App() {
     setBatchItems(images.map((image) => ({ id: image.id, name: image.file.name, status: 'queued' })))
     const zip = new JSZip()
     let completed = 0
+    const usedNames = new Map<string, number>()
 
     for (const image of images) {
       if (controller.signal.aborted) break
@@ -944,6 +949,7 @@ function App() {
         const imageSettings = settingsForBatchImage(settings, image)
         let blob: Blob
         let mimeType: string
+        let detail: string | undefined
         if (isServerTool(activeTool)) {
           const baseBlob = await renderImageInWorker(
             image.file,
@@ -969,7 +975,9 @@ function App() {
               throw new Error('The server did not return a batch result.')
             }
             blob = await downloadJobResult(finalState.download_url, controller.signal)
+            await assertDecodableImage(blob)
             mimeType = finalState.result.mime
+            detail = `${finalState.result.width}×${finalState.result.height} · ${formatBytes(blob.size)}${finalState.result.device ? ` · ${finalState.result.device}` : ''}`
           } catch (reason) {
             void cancelServerJob(created.job_id)
             throw reason
@@ -983,13 +991,17 @@ function App() {
             ? await removeBackgroundWithModel(renderedBlob, (progress) => setBatchProgress(Math.round((completed + progress) / images.length * 100)))
             : renderedBlob
           mimeType = imageSettings.backgroundRemoval.enabled && imageSettings.backgroundRemoval.mode === 'ml' ? 'image/png' : getOutputMimeType(imageSettings.outputFormat, image.file.type)
+          detail = formatBytes(blob.size)
         }
         const extension = extensionForType(mimeType).toLowerCase()
-        const name = `${filenameWithoutExtension(image.file.name)}.${extension}`
+        const baseName = `${filenameWithoutExtension(image.file.name)}.${extension}`
+        const seen = usedNames.get(baseName) ?? 0
+        usedNames.set(baseName, seen + 1)
+        const name = seen === 0 ? baseName : `${filenameWithoutExtension(image.file.name)}-${seen + 1}.${extension}`
         zip.file(name, blob)
         completed += 1
         setBatchProgress(Math.round(completed / images.length * 100))
-        setBatchItems((current) => current.map((item) => item.id === image.id ? { ...item, status: 'success' } : item))
+        setBatchItems((current) => current.map((item) => item.id === image.id ? { ...item, status: 'success', detail } : item))
       } catch (reason: unknown) {
         if (reason instanceof DOMException && reason.name === 'AbortError') {
           setBatchItems((current) => current.map((item) => item.status === 'queued' || item.status === 'processing' ? { ...item, status: 'cancelled' } : item))
@@ -1166,8 +1178,8 @@ function Landing(props: UploadProps) {
       <nav className="nav-links" aria-label="Main navigation">
         <a href="./?page=features">{t('features')}</a>
         <a href="./?page=privacy">{t('privacy')}</a>
-        <a href="https://github.com/padrosum" target="_blank" rel="noreferrer">{t('github')} <Icon name="arrow" size={14} /></a>
-        <a className="nav-site-button" href="https://padrosum.uk" target="_blank" rel="noreferrer">{t('website')} <Icon name="arrow" size={13} /></a>
+        <a href="https://github.com/Kisaragilice/kisara-Image-Toolkit" target="_blank" rel="noreferrer">{t('github')} <Icon name="arrow" size={14} /></a>
+        <a className="nav-site-button" href="https://github.com/Kisaragilice/kisara-Image-Toolkit" target="_blank" rel="noreferrer">{t('repository')} <Icon name="arrow" size={13} /></a>
       </nav>
       <div className="landing-nav-actions"><ThemeSwitcher /><LanguageSwitcher /><span className="local-pill"><span /> {t('local')}</span></div>
     </header>
@@ -1179,7 +1191,7 @@ function Landing(props: UploadProps) {
         <div className="hero-actions">
           <button className="button button-primary button-large" type="button" onClick={() => props.fileInput.current?.click()}>{t('chooseImage')} <Icon name="arrow" size={17} /></button>
           <button className="button button-secondary button-large" type="button" onClick={() => props.projectInput.current?.click()}>{t('openProject')} <Icon name="folder" size={16} /></button>
-          <a className="button button-secondary button-large" href="https://padrosum.uk" target="_blank" rel="noreferrer">{t('visitWebsite')} <Icon name="arrow" size={17} /></a>
+          <a className="button button-secondary button-large" href="https://github.com/Kisaragilice/kisara-Image-Toolkit" target="_blank" rel="noreferrer">{t('visitWebsite')} <Icon name="arrow" size={17} /></a>
           <button className="button button-ghost button-large" type="button" onClick={() => props.fileInput.current?.click()}>{t('tryDemo')} <span className="shortcut">⌘ K</span></button>
         </div>
         <div className="trust-row"><Icon name="lock" size={15} /><span>{t('trust')}</span><span className="trust-divider" /> <span>{t('freeForever')}</span></div>
@@ -1194,6 +1206,7 @@ function Landing(props: UploadProps) {
     </section>
     <section className="landing-footer">
       <div className="footer-note"><span className="section-number">01</span><span>{t('workspaceFooter')}</span></div>
+      <a className="footer-repository" href="https://github.com/Kisaragilice/kisara-Image-Toolkit" target="_blank" rel="noreferrer">{t('repository')} <Icon name="arrow" size={13} /></a>
       <div className="supported-formats"><span>{t('supportedFormats')}</span><strong>PNG</strong><strong>JPEG</strong><strong>WebP</strong><strong>AVIF</strong></div>
     </section>
   </main>
@@ -1208,7 +1221,7 @@ function InfoPage({ page }: { page: 'features' | 'privacy' }) {
       <nav className="nav-links" aria-label="Information navigation">
         <a className={isFeatures ? 'is-current' : ''} href="./?page=features">{t('features')}</a>
         <a className={!isFeatures ? 'is-current' : ''} href="./?page=privacy">{t('privacy')}</a>
-        <a href="https://github.com/padrosum" target="_blank" rel="noreferrer">{t('github')} <Icon name="arrow" size={14} /></a>
+        <a href="https://github.com/Kisaragilice/kisara-Image-Toolkit" target="_blank" rel="noreferrer">{t('github')} <Icon name="arrow" size={14} /></a>
       </nav>
       <div className="info-nav-actions"><ThemeSwitcher /><LanguageSwitcher /><a className="button button-secondary info-back" href="./">{t('openKisara')} <Icon name="arrow" size={14} /></a></div>
     </header>
@@ -1235,7 +1248,7 @@ function InfoPage({ page }: { page: 'features' | 'privacy' }) {
        <div className="privacy-facts"><article><span className="section-kicker">01</span><h3>{t('privacyMethodTitle')}</h3><p>{t('privacyMethodText')}</p></article><article><span className="section-kicker">02</span><h3>{t('privacyStorageTitle')}</h3><p>{t('privacyStorageText')}</p></article><article><span className="section-kicker">03</span><h3>{t('privacyNetworkTitle')}</h3><p>{t('privacyNetworkText')}</p></article></div>
        <div className="privacy-note"><Icon name="spark" size={17} /><p>{t('aiPrivacyNote')}</p></div>
     </section>}
-    <footer className="info-footer"><span>{t('freeSoftwareNotice')}</span><a href="https://github.com/padrosum" target="_blank" rel="noreferrer">github.com/padrosum <Icon name="arrow" size={13} /></a><a href="https://padrosum.uk" target="_blank" rel="noreferrer">padrosum.uk <Icon name="arrow" size={13} /></a></footer>
+    <footer className="info-footer"><span>{t('freeSoftwareNotice')}</span><a href="https://github.com/Kisaragilice/kisara-Image-Toolkit" target="_blank" rel="noreferrer">GitHub Repository <Icon name="arrow" size={13} /></a></footer>
   </main>
 }
 
@@ -1410,9 +1423,10 @@ function Workspace({ images, activeImage, activeTool, analysis, base64Data, batc
          {activeTool === 'favicon' && <IcoSettings onExport={onExportFavicon} favicon />}
          {['youtube', 'instagram-post', 'instagram-story', 'x-image', 'discord', 'github-preview', 'og-image'].includes(activeTool) && <SocialSettings tool={activeTool} settings={settings} onSettingsChange={onSettingsChange} />}
         {activeTool === 'remove-background' && <BackgroundSettings backgroundRemoval={settings.backgroundRemoval} isProcessing={isProcessing} mlProgress={mlProgress} mlStage={mlStage} processingError={processingError} onBackgroundChange={(patch) => onSettingsChange({ outputFormat: patch.mode === 'ml' ? 'image/png' : settings.outputFormat, backgroundRemoval: { ...settings.backgroundRemoval, ...patch } })} />}
+        {activeTool === 'background-removal' && <ServerBackgroundSettings options={serverOptions} health={serverHealth} healthError={serverHealthError} onOptionsChange={onServerOptionChange} />}
         {activeTool === 'export' && <ExportSettings exportName={exportName} onExportNameChange={onExportNameChange} settings={settings} onSettingsChange={onSettingsChange} />}
         {serverMode && activeTool !== 'ai-upscale' && <ServerProgressCard phase={serverPhase} progress={serverProgress} stage={serverStage} error={serverError} onCancel={onCancelServer} />}
-         {!['compress', 'resize', 'canvas', 'convert', 'crop', 'rotate', 'adjust', 'grayscale', 'equalize', 'denoise', 'threshold', 'sharpen', 'ai-upscale', 'metadata', 'base64', 'base64-image', 'color-picker', 'comparison', 'colors', 'palette', 'histogram', 'svg-rasterize', 'ico', 'favicon', 'youtube', 'instagram-post', 'instagram-story', 'x-image', 'discord', 'github-preview', 'og-image', 'remove-background', 'export'].includes(activeTool) && <ToolPlaceholder tool={currentTool} />}
+         {!['compress', 'resize', 'canvas', 'convert', 'crop', 'rotate', 'adjust', 'grayscale', 'equalize', 'denoise', 'threshold', 'sharpen', 'ai-upscale', 'background-removal', 'metadata', 'base64', 'base64-image', 'color-picker', 'comparison', 'colors', 'palette', 'histogram', 'svg-rasterize', 'ico', 'favicon', 'youtube', 'instagram-post', 'instagram-story', 'x-image', 'discord', 'github-preview', 'og-image', 'remove-background', 'export'].includes(activeTool) && <ToolPlaceholder tool={currentTool} />}
         {processingError && <p className="processing-error" role="alert" aria-live="assertive"><Icon name="close" size={14} /> {processingError}</p>}
         {images.length > 1 && <BatchQueue items={batchItems} progress={batchProgress} isProcessing={batchProcessing} error={batchError} onCancel={onCancelBatch} />}
         <div className="settings-export"><div className="output-line"><span>{t('optimizedSize')}</span><strong>{outputSize}</strong></div><button className="button button-primary export-button" type="button" disabled={!outputBlob || isProcessing} onClick={onExport}><Icon name="download" size={16} /> {isProcessing ? t('processing') : t('exportImage')} <Icon name="arrow" size={15} /></button><p>{t(serverMode ? 'processedOnServer' : 'processingLocally')}</p></div>
@@ -1811,13 +1825,28 @@ function BackgroundSettings({ backgroundRemoval, isProcessing, mlProgress, mlSta
   </div>
 }
 
+function ServerBackgroundSettings({ options, health, healthError, onOptionsChange }: { options: ServerToolOptions; health: Health | null; healthError: string; onOptionsChange: (patch: Partial<ServerToolOptions>) => void }) {
+  const { t } = useI18n()
+  const removal = health?.removal
+  const available = removal?.available ?? false
+  const device = removal?.device ?? 'cpu'
+  return <div className="settings-content">
+    <p className="settings-intro">{t('serverRemovalIntro')}</p>
+    <div className="local-ai-card"><Icon name="wand" size={16} /><div><strong>{available ? `${removal?.engine ?? 'u2netp'} · ${device.toUpperCase()}` : t('serverRemovalUnavailable')}</strong><small>{available ? t('serverRemovalHint') : (healthError || t('serverRemovalUnavailableHint'))}</small></div></div>
+    <span className="field-label">{t('alphaMatting')}</span>
+    <div className="ai-mode-options"><button className={!options.removalAlphaMatting ? 'is-selected' : ''} type="button" onClick={() => onOptionsChange({ removalAlphaMatting: false })}>{t('off')}</button><button className={options.removalAlphaMatting ? 'is-selected' : ''} type="button" onClick={() => onOptionsChange({ removalAlphaMatting: true })}>{t('on')}</button></div>
+    <div className="local-ai-card"><Icon name="check" size={16} /><div><strong>{t('transparentOutput')}</strong><small>{t('serverRemovalOutputHint')}</small></div></div>
+    <p className="settings-note">{t('serverRemovalPrivacy')}</p>
+  </div>
+}
+
 function BatchQueue({ items, progress, isProcessing, error, onCancel }: { items: BatchItem[]; progress: number; isProcessing: boolean; error: string; onCancel: () => void }) {
   const { t } = useI18n()
   const statusLabel: Record<BatchStatus, string> = { queued: t('queued'), processing: t('processing'), success: t('ready'), failed: t('failed'), cancelled: t('cancelled') }
   return <div className="batch-queue">
     <div className="batch-heading"><div><span className="field-label">Batch queue</span><small>{items.length ? `${items.filter((item) => item.status === 'success').length} / ${items.length} ${t('ready').toLowerCase()}` : 'Multiple images selected'}</small></div>{isProcessing && <button className="batch-cancel" type="button" onClick={onCancel}>{t('cancel')}</button>}</div>
     {isProcessing && <div className="batch-progress"><span style={{ width: `${progress}%` }} /></div>}
-    {items.length > 0 && <div className="batch-list" role="list">{items.map((item) => <div className="batch-item" key={item.id} role="listitem" title={item.error}><span className={`batch-status batch-status-${item.status}`}><Icon name={item.status === 'success' ? 'check' : item.status === 'failed' ? 'close' : item.status === 'processing' ? 'refresh' : 'file'} size={12} /></span><span className="batch-name">{item.name}</span><small>{statusLabel[item.status]}</small></div>)}</div>}
+    {items.length > 0 && <div className="batch-list" role="list">{items.map((item) => <div className="batch-item" key={item.id} role="listitem" title={item.error}><span className={`batch-status batch-status-${item.status}`}><Icon name={item.status === 'success' ? 'check' : item.status === 'failed' ? 'close' : item.status === 'processing' ? 'refresh' : 'file'} size={12} /></span><span className="batch-name">{item.name}</span><small>{statusLabel[item.status]}{item.detail ? ` · ${item.detail}` : ''}</small></div>)}</div>}
     {error && <p className="batch-error" role="alert">{error}</p>}
   </div>
 }

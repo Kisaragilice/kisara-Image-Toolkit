@@ -1,6 +1,6 @@
 /* global self, caches, fetch, URL */
 
-const CACHE_NAME = 'kisara-shell-v4'
+const CACHE_NAME = 'kisara-shell-v5'
 const CORE_ASSETS = ['./', './index.html', './logo.svg', './favicon.svg', './manifest.webmanifest']
 
 self.addEventListener('install', (event) => {

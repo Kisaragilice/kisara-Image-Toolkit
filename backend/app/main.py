@@ -21,6 +21,7 @@ from rq.job import Job
 from . import __version__
 from .config import get_settings
 from .processors.cpu import _resize_target
+from .processors.background import removal_status
 from .processors.upscale import upscaler_status
 from .queue import (
     cancel_key,
@@ -193,6 +194,7 @@ def health() -> HealthResponse:
         redis=redis_ok,
         queues=queue_lengths,
         upscaler=upscaler_status(),
+        removal=removal_status(),
         limits={
             "max_upload_bytes": settings.max_upload_bytes,
             "max_image_pixels": settings.max_image_pixels,
@@ -210,6 +212,7 @@ def tools() -> dict:
         "cpu": sorted(ALL_TOOLS - GPU_TOOLS),
         "gpu": sorted(GPU_TOOLS),
         "upscaler": upscaler_status(),
+        "removal": removal_status(),
     }
 
 
@@ -240,6 +243,12 @@ async def create_job(
                 status_code=503,
                 detail="AI upscaler is not available. Check the model volume and worker logs.",
             )
+
+    if tool == "background-removal" and parsed_options.format not in {"png", "webp"}:
+        raise HTTPException(
+            status_code=422,
+            detail="Background removal supports transparent PNG or WebP output.",
+        )
 
     queue_name = queue_for_tool(tool)
     try:

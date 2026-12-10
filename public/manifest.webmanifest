@@ -1,7 +1,7 @@
 {
   "name": "Kisara Image Toolkit — Self-hosted image toolkit",
   "short_name": "Kisara",
-  "description": "Browser editing plus self-hosted OpenCV and Real-ESRGAN processing.",
+  "description": "Browser editing plus self-hosted OpenCV, Real-ESRGAN and AI background removal.",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",

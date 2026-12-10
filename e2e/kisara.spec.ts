@@ -16,12 +16,18 @@ test('switches the interface to Turkish', async ({ page }) => {
   await expect(page.getByRole('button', { name: /Görsel seç/i }).first()).toBeVisible()
 })
 
-test('shows crop handles and metadata status after upload', async ({ page }) => {
-  await page.goto('/')
+test('shows crop handles and metadata status after upload', async ({ page }) => {  await page.goto('/')
   await page.locator('input[accept*="image/png"]').setInputFiles({ name: 'sample.png', mimeType: 'image/png', buffer: onePixelPng })
   await expect(page.getByRole('button', { name: 'Crop' })).toBeVisible()
   await page.getByRole('button', { name: 'Crop' }).click()
   await expect(page.getByTestId('crop-handle-nw')).toBeVisible()
   await page.getByRole('button', { name: 'Export', exact: true }).click()
   await expect(page.getByTestId('metadata-status')).toContainText('Metadata removed')
+})
+
+test('links to the Kisara GitHub repository and has no legacy branding', async ({ page }) => {
+  await page.goto('/')
+  const repo = page.getByRole('link', { name: /GitHub Repository/i }).first()
+  await expect(repo).toHaveAttribute('href', 'https://github.com/Kisaragilice/kisara-Image-Toolkit')
+  await expect(page.locator('body')).not.toContainText('padrosum')
 })

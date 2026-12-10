@@ -30,6 +30,8 @@ describe('server tool routing', () => {
     }
     expect(isServerTool(AI_UPSCALE_TOOL)).toBe(true)
     expect(isGpuTool(AI_UPSCALE_TOOL)).toBe(true)
+    expect(isServerTool('background-removal')).toBe(true)
+    expect(isServerTool('remove-background')).toBe(false)
     expect(isServerTool('crop')).toBe(false)
   })
 })
@@ -87,5 +89,17 @@ describe('buildServerOptions', () => {
       model: 'realesrgan-x4plus',
       tile: 512,
     })
+  })
+
+  it('forces transparent output formats for server background removal', () => {
+    const options = buildServerOptions('background-removal', settings, {
+      ...defaultServerOptions,
+      removalAlphaMatting: true,
+      removalQuality: 88,
+    })
+    expect(options).toEqual({ format: 'webp', quality: 88, alpha_matting: true })
+
+    const png = buildServerOptions('background-removal', { ...settings, outputFormat: 'image/jpeg' }, defaultServerOptions)
+    expect(png).toMatchObject({ format: 'png', quality: defaultServerOptions.removalQuality })
   })
 })

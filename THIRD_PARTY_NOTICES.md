@@ -26,6 +26,10 @@ license text shipped with each package or release before redistributing a build.
 - `Pillow` 11.1.x, **MIT-CMU**. Image decoding and encoding.
 - `pillow-avif-plugin` 1.4.x, **BSD-2-Clause**. AVIF support for Pillow.
 - `numpy` 2.1.x, **BSD-3-Clause**. Array operations.
+- `rembg` 2.0.x, **MIT**. Background-removal inference pipeline.
+- `onnxruntime` 1.20.x, **MIT**. CPU/ROCm/CUDA ONNX inference runtime.
+- `U^2-Net` (`u2netp` checkpoint), **Apache-2.0**. Salient-object segmentation model used by
+  server-side background removal. The checkpoint is baked into the backend image at build time.
 - `pytest`, **MIT**. Test runner (development only).
 
 ## Infrastructure

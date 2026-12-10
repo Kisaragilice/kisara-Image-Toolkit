@@ -49,6 +49,14 @@ export type Health = {
   redis: boolean
   queues: Record<string, number>
   upscaler: UpscalerStatus
+  removal?: {
+    available: boolean
+    engine: string
+    model: string
+    device: string
+    providers: string[]
+    model_dir?: string
+  }
   limits: {
     max_upload_bytes: number
     max_image_pixels: number
@@ -168,7 +176,33 @@ export async function waitForJob(
 export async function downloadJobResult(downloadUrl: string, signal?: AbortSignal): Promise<Blob> {
   const response = await fetch(resolveApiUrl(downloadUrl), { signal, cache: 'no-store' })
   if (!response.ok) throw new Error(await readError(response))
-  return response.blob()
+  const contentType = (response.headers.get('content-type') || '').toLowerCase()
+  if (contentType.includes('text/html') || contentType.startsWith('application/json')) {
+    throw new Error('The server returned an error page instead of an image. Refresh and run the job again.')
+  }
+  const blob = await response.blob()
+  if (blob.size === 0) {
+    throw new Error('The server returned an empty image. Please run the job again.')
+  }
+  const type = blob.type || contentType
+  if (type && !type.startsWith('image/')) {
+    throw new Error(`The server returned an unexpected file type (${type || 'unknown'}).`)
+  }
+  return blob
+}
+
+/** Reject empty or undecodable blobs before they reach the preview/exporter. */
+export async function assertDecodableImage(blob: Blob): Promise<void> {
+  if (!blob.size) throw new Error('The result image is empty.')
+  let bitmap: ImageBitmap | null = null
+  try {
+    bitmap = await createImageBitmap(blob)
+    if (!bitmap.width || !bitmap.height) throw new Error('zero dimensions')
+  } catch {
+    throw new Error('The result image could not be decoded. Please run the job again.')
+  } finally {
+    bitmap?.close()
+  }
 }
 
 export async function cancelServerJob(jobId: string): Promise<void> {

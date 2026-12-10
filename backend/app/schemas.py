@@ -8,11 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 OutputFormat = Literal["png", "jpeg", "webp", "avif"]
 ThresholdMethod = Literal["otsu", "binary", "adaptive"]
-UpscaleModel = Literal[
-    "realesrgan-x4plus",
-    "realesrgan-x4plus-anime",
-    "realesr-animevideov3",
-]
+UpscaleModel = str
 
 CPU_TOOLS = {
     "compress",
@@ -23,6 +19,7 @@ CPU_TOOLS = {
     "denoise",
     "threshold",
     "sharpen",
+    "background-removal",
 }
 GPU_TOOLS = {"ai-upscale"}
 ALL_TOOLS = CPU_TOOLS | GPU_TOOLS
@@ -52,8 +49,10 @@ class JobOptions(BaseModel):
     sharpen_radius: float = Field(default=1.5, ge=0.3, le=10.0)
 
     scale: Literal[2, 4] = 2
-    model: UpscaleModel = "realesrgan-x4plus"
+    model: UpscaleModel = Field(default="realesrgan-x4plus", max_length=80, pattern=r"^[A-Za-z0-9._-]+$")
     tile: int = Field(default=256, ge=0, le=2048)
+
+    alpha_matting: bool = False
 
 
 class JobCreated(BaseModel):
@@ -82,4 +81,5 @@ class HealthResponse(BaseModel):
     redis: bool
     queues: dict[str, int]
     upscaler: dict
+    removal: dict = {}
     limits: dict

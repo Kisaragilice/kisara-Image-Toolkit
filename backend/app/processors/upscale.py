@@ -22,9 +22,11 @@ from PIL import ImageOps
 from ..config import get_settings
 from ..schemas import JobOptions
 from .common import (
+    BlankOutputError,
     JobCanceled,
     ProcessingError,
     ProgressCallback,
+    _image_is_blank,
     load_array,
     save_array,
 )
@@ -276,31 +278,40 @@ def process_upscale(
         mode = settings.upscaler_device
         gpu_index = _gpu_index()
         used_cpu = False
+        input_blank = _image_is_blank(input_png)
 
-        if mode == "cpu" or gpu_index is None:
-            used_cpu = True
+        def run_checked(gpu: int | None, force_cpu: bool) -> None:
             _run_binary(
                 input_png,
                 raw_output,
                 options.model,
                 options.tile or settings.upscaler_tile,
-                None,
-                True,
+                gpu,
+                force_cpu,
                 progress,
                 is_canceled,
             )
+            if not input_blank and _image_is_blank(raw_output):
+                raise BlankOutputError(
+                    "Real-ESRGAN returned a blank image. The Vulkan device may "
+                    "have failed; retrying on the CPU fallback."
+                )
+
+        if mode == "cpu":
+            used_cpu = True
+            run_checked(None, True)
+        elif gpu_index is None:
+            if not settings.upscaler_cpu_fallback:
+                raise ProcessingError(
+                    "UPSCALER_DEVICE=gpu was requested but no physical Vulkan GPU "
+                    "was detected. Expose /dev/dri or set UPSCALER_CPU_FALLBACK=true."
+                )
+            progress(12, "No Vulkan GPU detected, using CPU fallback")
+            used_cpu = True
+            run_checked(None, True)
         else:
             try:
-                _run_binary(
-                    input_png,
-                    raw_output,
-                    options.model,
-                    options.tile or settings.upscaler_tile,
-                    gpu_index,
-                    False,
-                    progress,
-                    is_canceled,
-                )
+                run_checked(gpu_index, False)
             except JobCanceled:
                 raise
             except ProcessingError:
@@ -308,16 +319,7 @@ def process_upscale(
                     raise
                 progress(15, "GPU unavailable, retrying on CPU")
                 used_cpu = True
-                _run_binary(
-                    input_png,
-                    raw_output,
-                    options.model,
-                    options.tile or settings.upscaler_tile,
-                    None,
-                    True,
-                    progress,
-                    is_canceled,
-                )
+                run_checked(None, True)
 
         if is_canceled():
             raise JobCanceled("Upscale cancelled.")
@@ -340,6 +342,12 @@ def process_upscale(
             alpha = None
         progress(96, "Encoding output")
         save_array(rgb, alpha, output_path, options.format, options.quality)
+
+        if not input_blank and _image_is_blank(output_path):
+            raise ProcessingError(
+                "The AI upscaler produced a blank output file. Please try again "
+                "or use the CPU fallback."
+            )
 
         return {
             "output": str(output_path),

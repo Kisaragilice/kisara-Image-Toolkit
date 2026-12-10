@@ -10,6 +10,7 @@ from rq import get_current_job
 
 from .config import get_settings
 from .processors.common import JobCanceled, ProcessingError
+from .processors.background import process_background_removal
 from .processors.cpu import process_cpu
 from .processors.upscale import process_upscale
 from .queue import is_canceled
@@ -60,6 +61,10 @@ def process_job(
 
         if tool == "ai-upscale":
             metadata = process_upscale(
+                source, output_path, options, progress, lambda: is_canceled(job_id)
+            )
+        elif tool == "background-removal":
+            metadata = process_background_removal(
                 source, output_path, options, progress, lambda: is_canceled(job_id)
             )
         else:
