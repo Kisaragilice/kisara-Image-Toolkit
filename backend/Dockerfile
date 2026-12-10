@@ -69,6 +69,8 @@ FROM python:3.12-slim-bookworm
 
 ARG REALESRGAN_VERSION=0.2.5.0
 ARG REALESRGAN_ARCHIVE=realesrgan-ncnn-vulkan-20220424-ubuntu.zip
+ARG VISIONCPP_VERSION=0.3.0
+ARG BIREFNET_MODEL_URL=https://huggingface.co/Acly/BiRefNet-GGUF/resolve/main/BiRefNet-F16.gguf
 
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
@@ -100,6 +102,23 @@ RUN pip install --no-cache-dir -r requirements.txt
 # Bake the NCNN background-removal model (converted in the stage above) into
 # the image so jobs never download anything at request time.
 COPY --from=removal-models /opt/removal /opt/removal
+
+# BiRefNet full runs on the Vulkan GPU through vision.cpp (ggml backend). The
+# runtime is a small self-contained tarball; the GGUF weights are baked in so
+# jobs never download a model at request time. ISNet remains the CPU fallback.
+RUN set -eux; \
+    curl -fL --retry 4 --retry-delay 3 \
+        "https://github.com/Acly/vision.cpp/releases/download/v${VISIONCPP_VERSION}/visioncpp-linux-x64-${VISIONCPP_VERSION}.tar.gz" \
+        -o /tmp/visioncpp.tar.gz; \
+    mkdir -p /opt/visioncpp; \
+    tar -xzf /tmp/visioncpp.tar.gz -C /opt/visioncpp; \
+    rm -f /tmp/visioncpp.tar.gz; \
+    test -x /opt/visioncpp/bin/vision-cli; \
+    test -f /opt/visioncpp/bin/libggml-vulkan.so; \
+    curl -fL --retry 4 --retry-delay 3 \
+        "${BIREFNET_MODEL_URL}" \
+        -o /opt/removal/models/BiRefNet-F16.gguf; \
+    test -s /opt/removal/models/BiRefNet-F16.gguf
 
 # The official Real-ESRGAN NCNN Vulkan release bundles the executable and all
 # three models. The worker entrypoint copies them into the persistent volume.

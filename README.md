@@ -5,8 +5,8 @@
 
 Kisara is a self-hosted image toolkit built on the upstream Pixora frontend. Lightweight
 editing (crop, rotate, flip, brightness, contrast, preview, before/after comparison) stays in
-the browser. Heavy work (compress, resize, convert, OpenCV filters and Real-ESRGAN NCNN
-Vulkan upscaling and U^2-Net background removal) runs on your own FastAPI + RQ server.
+the browser. Heavy work (compress, resize, convert, OpenCV filters, Real-ESRGAN NCNN
+Vulkan upscaling and BiRefNet/ISNet background removal) runs on your own FastAPI + RQ server.
 
 Kisara adalah image toolkit self-hosted yang dibangun dari frontend Pixora upstream. Editing
 ringan tetap berjalan di browser. Pekerjaan berat (termasuk AI background removal) dijalankan
@@ -25,7 +25,7 @@ di server FastAPI + RQ milikmu sendiri.
 | --- | --- | --- |
 | Browser editing | Crop, rotate, flip, brightness, contrast, saturation, exposure, hue, temperature, blur, grayscale, sepia, invert, pixelate, vignette | Browser Canvas / Web Worker |
 | Server CPU | Compress, resize, convert, grayscale, histogram equalize (CLAHE), denoise (non-local means), threshold (Otsu/fixed/adaptive), sharpen (unsharp mask) | FastAPI + RQ `cpu` worker, OpenCV + Pillow |
-| Server AI background removal | Transparent PNG/WebP cutouts with guided-filter edge refinement, boundary detail pass, despeckle, hole-fill and edge colour decontamination | RQ `gpu` worker, ISNet converted to NCNN (Vulkan GPU, CPU fallback) |
+| Server AI background removal | Transparent PNG/WebP cutouts with guided-filter edge refinement, boundary detail pass, despeckle, hole-fill and edge colour decontamination | RQ `gpu` worker, BiRefNet full via vision.cpp Vulkan (ISNet NCNN CPU fallback) |
 | Server GPU | Real-ESRGAN NCNN Vulkan 2x / 4x upscaling | RQ `gpu` worker, `realesrgan-ncnn-vulkan` |
 | Browser AI (kept for offline/private use) | Local color cutout and on-device AI cutout (`@imgly/background-removal`) | Browser WebGPU/WASM |
 | Workflow | Drag and drop, paste, multi-image queue, batch ZIP, before/after slider, dark/light theme, progress and cancel, temporary files | Browser + server |
@@ -55,9 +55,9 @@ Persistent volumes:
 
 - `kisara_data` – temporary uploads and result files. Cleaned automatically.
 - `realesrgan_models` – Real-ESRGAN model files, seeded once and reused across rebuilds.
-- The background-removal model is converted from ONNX to NCNN during the image build and
-  baked into the backend image (under `/opt/removal/models`), so no request ever downloads
-  a model.
+- The background-removal models are baked into the backend image (under `/opt/removal/models`),
+  so no request ever downloads a model: ISNet is converted from ONNX to NCNN at build time and
+  BiRefNet full is shipped as GGUF for the vision.cpp Vulkan runtime.
 
 ### Key behavior
 
@@ -79,10 +79,12 @@ Persistent volumes:
 - One GPU worker runs one AI job at a time (RQ default concurrency `1`). Scale the GPU worker
   only if the card has enough VRAM for parallel inference. Batch exports also run one server
   job at a time and keep per-image status in the UI.
-- Background removal runs on the GPU worker with NCNN. ncnn's PyPI wheel supports Vulkan, so on
-  an AMD host the cutout uses the same Mesa RADV stack as the upscaler. On CPU-only hosts (or
-  when Mesa only exposes lavapipe) the exact same network runs on the CPU. `REMOVAL_DEVICE=auto`
-  picks a hardware Vulkan device and skips software rasterizers.
+- Background removal prefers **BiRefNet full** on the Vulkan GPU through the bundled
+  `vision.cpp` runtime (GGUF weights), which gives noticeably cleaner hair and fewer halos than
+  the previous ISNet-only path. It uses the same Mesa RADV stack as the upscaler, so no ROCm is
+  needed on AMD. When no hardware Vulkan device is available (or `REMOVAL_BIREFNET=false`) the
+  job falls back to the ISNet NCNN network on the CPU. `REMOVAL_DEVICE=auto` picks a hardware
+  Vulkan device and skips software rasterizers.
 - The mask is post-processed before encoding: a guided filter aligns the alpha edge with the
   original RGB edges, the correction is limited to a narrow band around the boundary (so
   background bokeh cannot survive as a translucent haze), small foreground specks are removed
@@ -197,6 +199,10 @@ Copy `.env.example` to `.env`. The most important values:
 | `REMOVAL_DETAIL_PASS` | `true` | Re-run the network on boundary tiles for hair/fine detail |
 | `REMOVAL_DARK_THRESHOLD` | `0.40` | Images with lower mean luminance also get a contrast/CLAHE segmentation pass |
 | `REMOVAL_ALPHA_BLACKPOINT` | `0.25` | Alpha values below this are treated as background to remove coloured fringe/halo |
+| `REMOVAL_BIREFNET` | `true` | Use BiRefNet full on the Vulkan GPU; set `false` to force ISNet |
+| `REMOVAL_VISION_CLI` | `/opt/visioncpp/bin/vision-cli` | vision.cpp CLI bundled in the backend image |
+| `REMOVAL_BIREFNET_GGUF` | `/opt/removal/models/BiRefNet-F16.gguf` | BiRefNet GGUF weights baked into the image |
+| `REMOVAL_BIREFNET_TIMEOUT` | `180` | Per-inference timeout in seconds for the BiRefNet CLI |
 | `REMOVAL_TILE` | `1024` | Detail-pass crop size (pixels) |
 | `REMOVAL_TILE_BAND` | `128` | Boundary band width that the detail pass may refine |
 | `REMOVAL_TILE_STRIDE` | `640` | Detail-pass tile overlap stride (pixels) |
@@ -325,8 +331,9 @@ loaded.
 **Background removal says unavailable**
 
 Rebuild the backend image (`docker compose build --no-cache backend worker-gpu`) so the
-NCNN model is converted and baked in. `REMOVAL_MODEL` is a build argument, so changing it
-requires a rebuild. Check `/api/health` → `removal.available` and `removal.device`.
+NCNN model is converted and the BiRefNet GGUF plus vision.cpp runtime are baked in.
+`REMOVAL_MODEL` is a build argument, so changing it requires a rebuild. Check `/api/health`
+→ `removal.available`, `removal.engine` and `removal.device`.
 
 On an AMD host, `removal.device` should be `vulkan` once `/dev/dri` is mapped into
 `backend` and `worker-gpu`. If it reports `cpu`, ncnn either sees only Mesa lavapipe or no

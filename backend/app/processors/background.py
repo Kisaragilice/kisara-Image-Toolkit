@@ -63,7 +63,9 @@ def process_background_removal(
 
     progress(30, "Running AI cutout")
     try:
-        rgb, alpha, device = remove_background(image, bool(options.alpha_matting))
+        rgb, alpha, device, engine = remove_background(
+            image, bool(options.alpha_matting)
+        )
     except JobCanceled:
         raise
     except ProcessingError:
@@ -83,8 +85,8 @@ def process_background_removal(
         "width": int(image.width),
         "height": int(image.height),
         "format": options.format,
-        "engine": "ncnn-vulkan" if device == "vulkan" else "ncnn-cpu",
-        "model": settings.removal_model,
+        "engine": engine["engine"],
+        "model": engine["model"],
         "device": device,
         "elapsed_ms": int((time.monotonic() - started) * 1000),
     }

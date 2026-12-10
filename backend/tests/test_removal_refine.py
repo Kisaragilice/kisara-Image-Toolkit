@@ -110,3 +110,22 @@ def test_refine_alpha_accepts_custom_blackpoint(monkeypatch) -> None:
 
     assert alpha[12:14, 24:40].max() < 0.08
     get_settings.cache_clear()
+
+
+def test_birefnet_is_unavailable_when_runtime_or_weights_are_missing(monkeypatch) -> None:
+    from app.config import get_settings
+    from app.processors.removal_engine import _birefnet_ready
+
+    monkeypatch.setenv("REMOVAL_VISION_CLI", "/nonexistent/vision-cli")
+    get_settings.cache_clear()
+    assert _birefnet_ready() is False
+    get_settings.cache_clear()
+
+
+def test_detail_pass_is_a_noop_without_an_ncnn_net() -> None:
+    from app.processors.removal_engine import _detail_mask
+
+    base = np.zeros((64, 64), dtype=np.float32)
+    base[16:48, 16:48] = 1.0
+    result = _detail_mask(None, base, None, None, "vulkan")  # type: ignore[arg-type]
+    assert np.array_equal(result, base)

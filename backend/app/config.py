@@ -70,6 +70,10 @@ class Settings:
     removal_tile_band: int = 128
     removal_tile_stride: int = 640
     removal_max_tiles: int = 48
+    removal_birefnet: bool = True
+    removal_vision_cli: str = "/opt/visioncpp/bin/vision-cli"
+    removal_birefnet_gguf: str = "/opt/removal/models/BiRefNet-F16.gguf"
+    removal_birefnet_timeout: int = 180
 
     @property
     def upload_dir(self) -> Path:
@@ -128,4 +132,12 @@ def get_settings() -> Settings:
         removal_tile_band=_env_int("REMOVAL_TILE_BAND", 128),
         removal_tile_stride=_env_int("REMOVAL_TILE_STRIDE", 640),
         removal_max_tiles=_env_int("REMOVAL_MAX_TILES", 48),
+        removal_birefnet=_env_bool("REMOVAL_BIREFNET", True),
+        removal_vision_cli=os.getenv(
+            "REMOVAL_VISION_CLI", "/opt/visioncpp/bin/vision-cli"
+        ),
+        removal_birefnet_gguf=os.getenv(
+            "REMOVAL_BIREFNET_GGUF", "/opt/removal/models/BiRefNet-F16.gguf"
+        ),
+        removal_birefnet_timeout=_env_int("REMOVAL_BIREFNET_TIMEOUT", 180),
     )

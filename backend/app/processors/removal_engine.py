@@ -17,7 +17,9 @@ import contextlib
 import json
 import logging
 import os
+import subprocess
 import sys
+import tempfile
 from functools import lru_cache
 from pathlib import Path
 
@@ -120,6 +122,70 @@ def select_device() -> str:
     return "vulkan" if _hardware_vulkan()[0] else "cpu"
 
 
+def _birefnet_ready() -> bool:
+    """True when the vision.cpp runtime and the BiRefNet weights exist."""
+    settings = get_settings()
+    return bool(
+        settings.removal_birefnet
+        and Path(settings.removal_vision_cli).is_file()
+        and Path(settings.removal_birefnet_gguf).is_file()
+    )
+
+
+def _run_birefnet(image: Image.Image) -> np.ndarray:
+    """Segment with BiRefNet (GGUF) on the Vulkan GPU through ``vision-cli``.
+
+    vision.cpp loads ggml Vulkan backends from the directory next to the
+    executable, so ``LD_LIBRARY_PATH`` points at both ``bin`` and ``lib``. The
+    mask is written to a temporary PNG to keep the call site simple and avoid
+    holding the 420MB model inside the Python process.
+    """
+    settings = get_settings()
+    cli = Path(settings.removal_vision_cli)
+    gguf = Path(settings.removal_birefnet_gguf)
+    root = cli.parent.parent
+    with tempfile.TemporaryDirectory(prefix="kisara-birefnet-") as tmp:
+        source = Path(tmp) / "input.png"
+        output = Path(tmp) / "mask.png"
+        image.convert("RGB").save(source, format="PNG")
+        env = os.environ.copy()
+        library_path = f"{root / 'bin'}:{root / 'lib'}"
+        if env.get("LD_LIBRARY_PATH"):
+            library_path = f"{library_path}:{env['LD_LIBRARY_PATH']}"
+        env["LD_LIBRARY_PATH"] = library_path
+        command = [
+            str(cli),
+            "birefnet",
+            "-m",
+            str(gguf),
+            "-i",
+            str(source),
+            "-o",
+            str(output),
+            "-b",
+            "gpu",
+        ]
+        try:
+            result = subprocess.run(
+                command,
+                capture_output=True,
+                text=True,
+                timeout=settings.removal_birefnet_timeout,
+                env=env,
+                check=False,
+            )
+        except subprocess.TimeoutExpired as exc:
+            raise ProcessingError(
+                "BiRefNet inference timed out on the Vulkan GPU."
+            ) from exc
+        if result.returncode != 0 or not output.is_file():
+            detail = (result.stderr or result.stdout or "").strip().splitlines()
+            tail = detail[-1] if detail else "unknown error"
+            raise ProcessingError(f"BiRefNet inference failed: {tail}")
+        with Image.open(output) as mask:
+            return np.asarray(mask.convert("L"), dtype=np.float32) / 255.0
+
+
 def removal_status() -> dict:
     settings = get_settings()
     try:
@@ -130,10 +196,17 @@ def removal_status() -> dict:
     except Exception:
         available = False
     device = select_device()
+    use_birefnet = device == "vulkan" and _birefnet_ready()
+    if use_birefnet:
+        engine = "birefnet-vulkan"
+        model = "birefnet-general"
+    else:
+        engine = "ncnn-vulkan" if device == "vulkan" else "ncnn-cpu"
+        model = settings.removal_model
     return {
-        "available": available,
-        "engine": "ncnn-vulkan" if device == "vulkan" else "ncnn-cpu",
-        "model": settings.removal_model,
+        "available": available or _birefnet_ready(),
+        "engine": engine,
+        "model": model,
         "device": device,
         "providers": ["Vulkan"] if device == "vulkan" else ["CPU"],
         "model_dir": str(model_dir()),
@@ -142,6 +215,7 @@ def removal_status() -> dict:
         "detail_pass": settings.removal_detail_pass,
         "dark_threshold": settings.removal_dark_threshold,
         "alpha_blackpoint": settings.removal_alpha_blackpoint,
+        "birefnet": use_birefnet,
     }
 
 
@@ -250,13 +324,23 @@ def _detection_image(image: Image.Image) -> Image.Image:
 
 
 def _predict(image: Image.Image):
-    """Run the network once and return the mask, device and loaded net."""
-    model = get_settings().removal_model
+    """Run the best available network and return mask, device, net and engine."""
+    settings = get_settings()
     device = select_device()
     detection = _detection_image(image)
+
+    if device == "vulkan" and _birefnet_ready():
+        try:
+            return _run_birefnet(detection), device, None, None, "birefnet-vulkan"
+        except Exception:
+            logger.warning(
+                "BiRefNet failed; falling back to ISNet NCNN", exc_info=True
+            )
+
+    model = settings.removal_model
     try:
         net, meta = _get_net(model, device)
-        return _run_net(net, meta, detection), device, net, meta
+        return _run_net(net, meta, detection), device, net, meta, "ncnn"
     except Exception:
         if device != "vulkan":
             raise
@@ -264,12 +348,12 @@ def _predict(image: Image.Image):
         # failing the job. The CPU network is identical.
         logger.warning("Vulkan background removal failed; retrying on CPU", exc_info=True)
         net, meta = _get_net(model, "cpu")
-        return _run_net(net, meta, detection), "cpu", net, meta
+        return _run_net(net, meta, detection), "cpu", net, meta, "ncnn"
 
 
 def predict_mask(image: Image.Image) -> tuple[np.ndarray, str]:
-    """Return a 0..1 mask at the model resolution and the device actually used."""
-    prob, device, _, _ = _predict(image)
+    """Return a 0..1 mask and the device actually used."""
+    prob, device, _, _, _ = _predict(image)
     return prob, device
 
 
@@ -308,7 +392,7 @@ def _detail_mask(
     recover missed strands without carving holes in the main subject.
     """
     settings = get_settings()
-    if not settings.removal_detail_pass:
+    if not settings.removal_detail_pass or net is None or meta is None:
         return base
 
     import cv2  # type: ignore
@@ -531,9 +615,9 @@ def decontaminate(rgb: np.ndarray, alpha: np.ndarray) -> np.ndarray:
 
 def remove_background(
     image: Image.Image, alpha_matting: bool
-) -> tuple[np.ndarray, np.ndarray, str]:
-    """Return ``(rgb, alpha8, device)`` for a transparent cutout."""
-    prob, device, net, meta = _predict(image)
+) -> tuple[np.ndarray, np.ndarray, str, dict]:
+    """Return ``(rgb, alpha8, device, info)`` for a transparent cutout."""
+    prob, device, net, meta, engine = _predict(image)
     full = resize_mask(prob, image.size)
     rgb = np.asarray(image.convert("RGB"), dtype=np.uint8)
     if alpha_matting:
@@ -541,4 +625,11 @@ def remove_background(
     alpha = refine_alpha(full, alpha_matting, rgb=rgb)
     rgb = decontaminate(rgb, alpha)
     alpha8 = np.clip(alpha * 255.0, 0, 255).round().astype(np.uint8)
-    return rgb, alpha8, device
+    if engine == "birefnet-vulkan":
+        info = {"engine": "birefnet-vulkan", "model": "birefnet-general"}
+    else:
+        info = {
+            "engine": "ncnn-vulkan" if device == "vulkan" else "ncnn-cpu",
+            "model": get_settings().removal_model,
+        }
+    return rgb, alpha8, device, info
