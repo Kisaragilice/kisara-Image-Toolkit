@@ -53,6 +53,7 @@ class Settings:
     upscaler_models_dir: Path = Path("/models")
     upscaler_model: str = "realesrgan-x4plus"
     upscaler_tile: int = 256
+    upscaler_max_tile: int = 256
     upscaler_threads: str = "2:2:2"
     upscaler_device: str = "auto"
     upscaler_cpu_fallback: bool = True
@@ -101,6 +102,7 @@ def get_settings() -> Settings:
         upscaler_models_dir=Path(os.getenv("REALESRGAN_MODELS_DIR", "/models")),
         upscaler_model=os.getenv("REALESRGAN_MODEL", "realesrgan-x4plus"),
         upscaler_tile=_env_int("REALESRGAN_TILE", 256),
+        upscaler_max_tile=_env_int("REALESRGAN_MAX_TILE", 256),
         upscaler_threads=os.getenv("REALESRGAN_THREADS", "2:2:2"),
         upscaler_device=os.getenv("UPSCALER_DEVICE", "auto").strip().lower(),
         upscaler_cpu_fallback=_env_bool("UPSCALER_CPU_FALLBACK", True),

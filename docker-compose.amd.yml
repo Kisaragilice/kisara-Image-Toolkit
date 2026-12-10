@@ -12,6 +12,7 @@ services:
       - /dev/dri:/dev/dri
     environment:
       UPSCALER_DEVICE: ${UPSCALER_DEVICE:-auto}
+      REALESRGAN_MAX_TILE: ${REALESRGAN_MAX_TILE:-256}
 
   worker-gpu:
     devices:
@@ -19,3 +20,4 @@ services:
     environment:
       UPSCALER_DEVICE: gpu
       UPSCALER_CPU_FALLBACK: "true"
+      REALESRGAN_MAX_TILE: ${REALESRGAN_MAX_TILE:-256}

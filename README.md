@@ -173,7 +173,8 @@ Copy `.env.example` to `.env`. The most important values:
 | `UPSCALER_DEVICE` | `auto` | `auto`, `gpu` or `cpu` |
 | `UPSCALER_CPU_FALLBACK` | `true` | Retry on lavapipe when the GPU path fails |
 | `REALESRGAN_MODEL` | `realesrgan-x4plus` | Default model |
-| `REALESRGAN_TILE` | `256` | Tile size to control VRAM |
+| `REALESRGAN_TILE` | `256` | Default tile size to control VRAM |
+| `REALESRGAN_MAX_TILE` | `256` | Safe tile cap; larger requested tiles are clamped and retried smaller on GPU |
 | `REALESRGAN_THREADS` | `2:2:2` | NCNN load/proc/save threads |
 | `UPSCALER_MAX_INPUT_PIXELS` | `16000000` | AI input pixel limit |
 | `UPSCALER_MAX_INPUT_SIDE` | `4096` | AI input longest-side limit |
@@ -500,7 +501,8 @@ Salin `.env.example` menjadi `.env`. Variabel utama:
 | `MAX_QUEUE_JOBS` | `40` | Batas antrean per queue |
 | `UPSCALER_DEVICE` | `auto` | `auto`, `gpu`, atau `cpu` |
 | `UPSCALER_CPU_FALLBACK` | `true` | Fallback ke lavapipe jika GPU gagal |
-| `REALESRGAN_TILE` | `256` | Ukuran tile untuk mengontrol VRAM |
+| `REALESRGAN_TILE` | `256` | Ukuran tile default untuk mengontrol VRAM |
+| `REALESRGAN_MAX_TILE` | `256` | Batas tile aman; permintaan lebih besar di-clamp dan dicoba ulang di GPU dengan tile lebih kecil |
 | `REALESRGAN_THREADS` | `2:2:2` | Thread NCNN load/proses/simpan |
 | `UPSCALER_MAX_INPUT_PIXELS` | `16000000` | Batas piksel input AI |
 | `UPSCALER_MAX_INPUT_SIDE` | `4096` | Batas sisi input AI |

@@ -7,6 +7,7 @@ running the same neural network through Mesa's Vulkan CPU driver (lavapipe).
 
 from __future__ import annotations
 
+import logging
 import os
 import re
 import select
@@ -30,6 +31,8 @@ from .common import (
     load_array,
     save_array,
 )
+
+logger = logging.getLogger(__name__)
 
 PROGRESS_RE = re.compile(r"(\d{1,3}(?:\.\d+)?)\s*%")
 VULKAN_DEVICE_RE = re.compile(
@@ -105,6 +108,7 @@ def upscaler_status() -> dict:
         "gpu_available": gpu_available(),
         "devices": devices,
         "device_mode": settings.upscaler_device,
+        "max_tile": settings.upscaler_max_tile,
         "cpu_fallback": settings.upscaler_cpu_fallback,
         "max_input_pixels": settings.upscaler_max_input_pixels,
         "max_input_side": settings.upscaler_max_input_side,
@@ -124,6 +128,32 @@ def _gpu_index() -> int | None:
         if "llvmpipe" not in name and "lavapipe" not in name and "CPU" not in device["type"]:
             return int(device["index"])
     return None
+
+
+def _tile_candidates(requested: int) -> list[int]:
+    """Return safe GPU tile sizes to try in order.
+
+    Some AMD/RADV setups corrupt the output or fail with ``vkQueueSubmit
+    failed`` at large tile sizes even when the card has enough VRAM. Clamp to
+    ``REALESRGAN_MAX_TILE`` and retry smaller tiles on the GPU before giving up.
+    Zero means "let Real-ESRGAN choose", so keep it as the first candidate.
+    """
+    settings = get_settings()
+    max_tile = max(0, settings.upscaler_max_tile)
+    if requested <= 0:
+        candidates = [0]
+    else:
+        candidates = [min(requested, max_tile) if max_tile else requested]
+
+    first = candidates[0]
+    for fallback in (256, 128, 64):
+        if max_tile and fallback > max_tile:
+            continue
+        if first > 0 and fallback >= first:
+            continue
+        if fallback not in candidates:
+            candidates.append(fallback)
+    return candidates
 
 
 def _prepare_input(source_path: Path, destination: Path) -> tuple[int, int]:
@@ -280,12 +310,13 @@ def process_upscale(
         used_cpu = False
         input_blank = _image_is_blank(input_png)
 
-        def run_checked(gpu: int | None, force_cpu: bool) -> None:
+        def run_checked(gpu: int | None, force_cpu: bool, tile: int) -> None:
+            raw_output.unlink(missing_ok=True)
             _run_binary(
                 input_png,
                 raw_output,
                 options.model,
-                options.tile or settings.upscaler_tile,
+                tile,
                 gpu,
                 force_cpu,
                 progress,
@@ -294,12 +325,16 @@ def process_upscale(
             if not input_blank and _image_is_blank(raw_output):
                 raise BlankOutputError(
                     "Real-ESRGAN returned a blank image. The Vulkan device may "
-                    "have failed; retrying on the CPU fallback."
+                    "have failed; retrying with a smaller tile."
                 )
+
+        requested_tile = options.tile or settings.upscaler_tile
+        candidates = _tile_candidates(requested_tile)
+        cpu_tile = candidates[0] if candidates else requested_tile
 
         if mode == "cpu":
             used_cpu = True
-            run_checked(None, True)
+            run_checked(None, True, cpu_tile)
         elif gpu_index is None:
             if not settings.upscaler_cpu_fallback:
                 raise ProcessingError(
@@ -308,18 +343,32 @@ def process_upscale(
                 )
             progress(12, "No Vulkan GPU detected, using CPU fallback")
             used_cpu = True
-            run_checked(None, True)
+            run_checked(None, True, cpu_tile)
         else:
-            try:
-                run_checked(gpu_index, False)
-            except JobCanceled:
-                raise
-            except ProcessingError:
-                if not settings.upscaler_cpu_fallback:
+            last_error: ProcessingError | None = None
+            for attempt, tile in enumerate(candidates):
+                try:
+                    if attempt:
+                        progress(12, f"Retrying GPU with tile {tile or 'auto'}")
+                    run_checked(gpu_index, False, tile)
+                    last_error = None
+                    break
+                except JobCanceled:
                     raise
+                except ProcessingError as exc:
+                    last_error = exc
+                    logger.warning(
+                        "GPU upscale attempt %s failed at tile %s: %s",
+                        attempt + 1,
+                        tile or "auto",
+                        exc,
+                    )
+            if last_error is not None:
+                if not settings.upscaler_cpu_fallback:
+                    raise last_error
                 progress(15, "GPU unavailable, retrying on CPU")
                 used_cpu = True
-                run_checked(None, True)
+                run_checked(None, True, cpu_tile)
 
         if is_canceled():
             raise JobCanceled("Upscale cancelled.")
