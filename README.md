@@ -25,7 +25,7 @@ di server FastAPI + RQ milikmu sendiri.
 | --- | --- | --- |
 | Browser editing | Crop, rotate, flip, brightness, contrast, saturation, exposure, hue, temperature, blur, grayscale, sepia, invert, pixelate, vignette | Browser Canvas / Web Worker |
 | Server CPU | Compress, resize, convert, grayscale, histogram equalize (CLAHE), denoise (non-local means), threshold (Otsu/fixed/adaptive), sharpen (unsharp mask) | FastAPI + RQ `cpu` worker, OpenCV + Pillow |
-| Server AI background removal | Transparent PNG/WebP cutouts with despeckle, hole-fill and optional edge refinement | RQ `gpu` worker, ISNet converted to NCNN (Vulkan GPU, CPU fallback) |
+| Server AI background removal | Transparent PNG/WebP cutouts with guided-filter edge refinement, boundary detail pass, despeckle, hole-fill and edge colour decontamination | RQ `gpu` worker, ISNet converted to NCNN (Vulkan GPU, CPU fallback) |
 | Server GPU | Real-ESRGAN NCNN Vulkan 2x / 4x upscaling | RQ `gpu` worker, `realesrgan-ncnn-vulkan` |
 | Browser AI (kept for offline/private use) | Local color cutout and on-device AI cutout (`@imgly/background-removal`) | Browser WebGPU/WASM |
 | Workflow | Drag and drop, paste, multi-image queue, batch ZIP, before/after slider, dark/light theme, progress and cancel, temporary files | Browser + server |
@@ -83,8 +83,17 @@ Persistent volumes:
   an AMD host the cutout uses the same Mesa RADV stack as the upscaler. On CPU-only hosts (or
   when Mesa only exposes lavapipe) the exact same network runs on the CPU. `REMOVAL_DEVICE=auto`
   picks a hardware Vulkan device and skips software rasterizers.
-- The mask is post-processed before encoding: small foreground specks are removed, small
-  enclosed holes are filled, and the optional edge refinement blurs/tightens the transition.
+- The mask is post-processed before encoding: a guided filter aligns the alpha edge with the
+  original RGB edges, the correction is limited to a narrow band around the boundary (so
+  background bokeh cannot survive as a translucent haze), small foreground specks are removed
+  and small enclosed holes are filled. Very dark images get an extra autocontrast + CLAHE pass
+  used only for segmentation, so a dark subject is not missed while output pixels stay original.
+- For images larger than the detail tile, the network is re-run on native-resolution crops that
+  overlap the mask boundary and the results are merged with a per-pixel max. This recovers thin
+  hair and small structures that are otherwise lost when the whole image is downscaled to the
+  model's 1024px input. The pass is bounded by a tile cap so large images stay predictable.
+- Semi-transparent edge pixels are colour-decontaminated (background colour spill removed) so the
+  cutout does not show a fringe on a new background. Disable via `REMOVAL_DETAIL_PASS=false`.
 
 ### Requirements
 
@@ -92,8 +101,7 @@ Persistent volumes:
 - For NVIDIA GPU inference: an NVIDIA GPU, a compatible driver and
   [NVIDIA Container Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/).
 - For AMD GPU inference: an AMD GPU supported by Mesa RADV and `/dev/dri` exposed to Docker.
-  No ROCm install is required because Real-ESRGAN uses Vulkan. Background removal uses ONNX
-  Runtime on the CPU (U^2-Net is small and fast).
+  No ROCm install is required: both Real-ESRGAN and background removal use Vulkan NCNN.
 - For CPU-only inference: no GPU is required; the same neural network runs on Mesa lavapipe
   (Vulkan CPU). This is real inference, but much slower.
 - Node.js is only needed for frontend development without Docker.
@@ -186,6 +194,12 @@ Copy `.env.example` to `.env`. The most important values:
 | `REMOVAL_DEVICE` | `auto` | `auto` (hardware Vulkan when available), `vulkan`, or `cpu` |
 | `REMOVAL_THREADS` | `4` | NCNN CPU threads for the fallback path |
 | `REMOVAL_MAX_INPUT_SIDE` | `4096` | Background-removal input longest-side limit |
+| `REMOVAL_DETAIL_PASS` | `true` | Re-run the network on boundary tiles for hair/fine detail |
+| `REMOVAL_DARK_THRESHOLD` | `0.40` | Images with lower mean luminance also get a contrast/CLAHE segmentation pass |
+| `REMOVAL_TILE` | `1024` | Detail-pass crop size (pixels) |
+| `REMOVAL_TILE_BAND` | `128` | Boundary band width that the detail pass may refine |
+| `REMOVAL_TILE_STRIDE` | `640` | Detail-pass tile overlap stride (pixels) |
+| `REMOVAL_MAX_TILES` | `24` | Skip the detail pass when it would need more tiles than this |
 
 `REALESRGAN_MODELS_DIR` is `realesrgan_models` inside Compose. The API reports the actual
 available models; the UI model list is populated from `/api/health`.

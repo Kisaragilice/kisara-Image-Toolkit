@@ -15,16 +15,19 @@ from __future__ import annotations
 
 import contextlib
 import json
+import logging
 import os
 import sys
 from functools import lru_cache
 from pathlib import Path
 
 import numpy as np
-from PIL import Image
+from PIL import Image, ImageOps
 
 from ..config import get_settings
 from .common import ProcessingError
+
+logger = logging.getLogger(__name__)
 
 # Vulkan devices whose names match these are software rasterizers. They work,
 # but they are far slower than the CPU path, so ``auto`` skips them.
@@ -135,6 +138,9 @@ def removal_status() -> dict:
         "providers": ["Vulkan"] if device == "vulkan" else ["CPU"],
         "model_dir": str(model_dir()),
         "queue": "gpu",
+        "refinement": "guided-filter",
+        "detail_pass": settings.removal_detail_pass,
+        "dark_threshold": settings.removal_dark_threshold,
     }
 
 
@@ -218,20 +224,52 @@ def _run_net(net, meta: dict, image: Image.Image) -> np.ndarray:
     return np.clip((raw - low) / (high - low), 0.0, 1.0)
 
 
-def predict_mask(image: Image.Image) -> tuple[np.ndarray, str]:
-    """Return a 0..1 mask at the model resolution and the device actually used."""
+def _mean_luma(image: Image.Image) -> float:
+    gray = np.asarray(image.convert("L"), dtype=np.float32)
+    return float(gray.mean() / 255.0)
+
+
+def _detection_image(image: Image.Image) -> Image.Image:
+    """Brighten very dark inputs only for segmentation.
+
+    ISNet can miss a dark body against a dark background. Autocontrast plus a
+    mild CLAHE pass recovers those regions; the output image itself is always
+    the original, so this only changes the mask.
+    """
+    settings = get_settings()
+    if _mean_luma(image) >= settings.removal_dark_threshold:
+        return image
+    import cv2  # type: ignore
+
+    auto = ImageOps.autocontrast(image.convert("RGB"), cutoff=1)
+    lab = cv2.cvtColor(np.asarray(auto), cv2.COLOR_RGB2LAB)
+    lightness, a, b = cv2.split(lab)
+    lightness = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8)).apply(lightness)
+    return Image.fromarray(cv2.cvtColor(cv2.merge([lightness, a, b]), cv2.COLOR_LAB2RGB))
+
+
+def _predict(image: Image.Image):
+    """Run the network once and return the mask, device and loaded net."""
     model = get_settings().removal_model
     device = select_device()
+    detection = _detection_image(image)
     try:
         net, meta = _get_net(model, device)
-        return _run_net(net, meta, image), device
+        return _run_net(net, meta, detection), device, net, meta
     except Exception:
         if device != "vulkan":
             raise
         # A Vulkan shader/driver failure should fall back to the CPU instead of
         # failing the job. The CPU network is identical.
+        logger.warning("Vulkan background removal failed; retrying on CPU", exc_info=True)
         net, meta = _get_net(model, "cpu")
-        return _run_net(net, meta, image), "cpu"
+        return _run_net(net, meta, detection), "cpu", net, meta
+
+
+def predict_mask(image: Image.Image) -> tuple[np.ndarray, str]:
+    """Return a 0..1 mask at the model resolution and the device actually used."""
+    prob, device, _, _ = _predict(image)
+    return prob, device
 
 
 def resize_mask(prob: np.ndarray, size: tuple[int, int]) -> np.ndarray:
@@ -243,6 +281,91 @@ def resize_mask(prob: np.ndarray, size: tuple[int, int]) -> np.ndarray:
         return prob.astype(np.float32, copy=False)
     interpolation = cv2.INTER_AREA if prob.shape[1] > width else cv2.INTER_CUBIC
     return cv2.resize(prob, (width, height), interpolation=interpolation)
+
+
+def _tile_starts(length: int, tile: int, stride: int) -> list[int]:
+    if length <= tile:
+        return [0]
+    starts = list(range(0, length - tile + 1, stride))
+    if starts[-1] + tile < length:
+        starts.append(length - tile)
+    return starts
+
+
+def _detail_mask(
+    image: Image.Image,
+    base: np.ndarray,
+    net,
+    meta: dict,
+    device: str,
+) -> np.ndarray:
+    """Re-run ISNet on native-resolution tiles around the mask boundary.
+
+    The global 1024px pass gives the semantic cutout. This pass only covers the
+    boundary band, where thin hair and small structures would otherwise be lost
+    when the image is downscaled. It adds detail via a per-pixel max, so it can
+    recover missed strands without carving holes in the main subject.
+    """
+    settings = get_settings()
+    if not settings.removal_detail_pass:
+        return base
+
+    import cv2  # type: ignore
+
+    height, width = base.shape
+    if max(height, width) <= settings.removal_tile:
+        return base
+
+    # ISNet always resizes its input to the model resolution, so a tile larger
+    # than that only throws away the detail we are trying to recover. Keep the
+    # crop at the configured (native) tile size instead of scaling it with the
+    # image, and overlap by the configured stride.
+    tile = max(256, min(2048, settings.removal_tile))
+    stride = max(1, min(tile, settings.removal_tile_stride))
+    band_radius = max(8, settings.removal_tile_band)
+    binary = (base >= 0.5).astype(np.uint8)
+    kernel = np.ones((band_radius * 2 + 1, band_radius * 2 + 1), np.uint8)
+    band = cv2.dilate(binary, kernel) - cv2.erode(binary, kernel)
+    if not band.any():
+        return base
+
+    xs = _tile_starts(width, tile, stride)
+    ys = _tile_starts(height, tile, stride)
+    candidates = [
+        (x0, y0)
+        for y0 in ys
+        for x0 in xs
+        if band[y0 : min(height, y0 + tile), x0 : min(width, x0 + tile)].any()
+    ]
+    if not candidates or len(candidates) > max(1, settings.removal_max_tiles):
+        logger.info(
+            "Skipping background-removal detail pass (%s candidate tiles, cap %s)",
+            len(candidates),
+            settings.removal_max_tiles,
+        )
+        return base
+
+    detection = _detection_image(image)
+    window = np.outer(np.hanning(int(tile)), np.hanning(int(tile))).astype(np.float32)
+    window = np.maximum(window, 0.05)
+    accumulator = np.zeros((height, width), dtype=np.float32)
+    weights = np.zeros((height, width), dtype=np.float32)
+    for x0, y0 in candidates:
+        x1, y1 = min(width, x0 + tile), min(height, y0 + tile)
+        crop = detection.crop((x0, y0, x1, y1))
+        try:
+            local = resize_mask(_run_net(net, meta, crop), crop.size)
+        except Exception:
+            if device != "vulkan":
+                raise
+            logger.warning("Vulkan tile inference failed; keeping global mask", exc_info=True)
+            return base
+        crop_window = window[: crop.height, : crop.width]
+        accumulator[y0:y1, x0:x1] += local * crop_window
+        weights[y0:y1, x0:x1] += crop_window
+
+    detail = np.divide(accumulator, weights, out=base.copy(), where=weights > 0)
+    return np.where(band > 0, np.maximum(base, detail), base)
 
 
 def _component_cleanup(
@@ -296,26 +419,122 @@ def _component_cleanup(
     return output
 
 
-def refine_alpha(prob: np.ndarray, alpha_matting: bool = True) -> np.ndarray:
-    """Tidy a raw 0..1 mask: contrast, despeckle, hole-fill and optional feather."""
+def _guided_filter(
+    guide: np.ndarray, source: np.ndarray, radius: int, epsilon: float
+) -> np.ndarray:
+    """Edge-aware guided filter (He et al.) using box filters."""
     import cv2  # type: ignore
 
-    alpha = np.clip((prob.astype(np.float32) - 0.02) / 0.96, 0.0, 1.0)
-    alpha = _component_cleanup(alpha)
-    if alpha_matting:
-        height, width = alpha.shape
-        sigma = max(0.5, min(height, width) / 1500.0)
-        alpha = cv2.GaussianBlur(alpha, (0, 0), sigmaX=sigma, sigmaY=sigma)
-        # Keep the transition narrow after the blur so edges stay crisp.
-        alpha = np.clip((alpha - 0.5) * 1.15 + 0.5, 0.0, 1.0)
-    return alpha
+    kernel = (radius * 2 + 1, radius * 2 + 1)
+    guide = guide.astype(np.float32)
+    source = source.astype(np.float32)
+    mean_guide = cv2.boxFilter(guide, -1, kernel)
+    mean_source = cv2.boxFilter(source, -1, kernel)
+    corr_guide = cv2.boxFilter(guide * guide, -1, kernel)
+    corr_cross = cv2.boxFilter(guide * source, -1, kernel)
+    variance = corr_guide - mean_guide * mean_guide
+    covariance = corr_cross - mean_guide * mean_source
+    a = covariance / (variance + epsilon)
+    b = mean_source - a * mean_guide
+    mean_a = cv2.boxFilter(a, -1, kernel)
+    mean_b = cv2.boxFilter(b, -1, kernel)
+    return mean_a * guide + mean_b
+
+
+def _refine_scales(height: int, width: int) -> tuple[int, int]:
+    """Scale the guided-filter radius and edge band with image resolution."""
+    scale = max(0.5, min(2.0, min(height, width) / 1080.0))
+    radius = max(4, min(24, int(round(16 * scale))))
+    band = max(2, min(16, int(round(8 * scale))))
+    return radius, band
+
+
+def refine_alpha(
+    prob: np.ndarray,
+    alpha_matting: bool = True,
+    rgb: np.ndarray | None = None,
+) -> np.ndarray:
+    """Turn an upscaled probability map into a clean, edge-aligned alpha mask.
+
+    When ``rgb`` is supplied, a guided filter follows the original colour edges
+    and the correction is limited to a narrow band around the mask boundary.
+    Everything outside that band is snapped to 0/1 so bokeh and background
+    textures cannot survive as a translucent haze. Without ``rgb`` this falls
+    back to the lightweight blur/cleanup path.
+    """
+    import cv2  # type: ignore
+
+    prob = np.clip(prob.astype(np.float32), 0.0, 1.0)
+    if rgb is None:
+        alpha = np.clip((prob - 0.02) / 0.96, 0.0, 1.0)
+        alpha = _component_cleanup(alpha)
+        if alpha_matting:
+            height, width = alpha.shape
+            sigma = max(0.5, min(height, width) / 1500.0)
+            alpha = cv2.GaussianBlur(alpha, (0, 0), sigmaX=sigma, sigmaY=sigma)
+            alpha = np.clip((alpha - 0.5) * 1.15 + 0.5, 0.0, 1.0)
+        return alpha
+
+    if not alpha_matting:
+        return _component_cleanup(prob)
+
+    height, width = prob.shape
+    radius, band = _refine_scales(height, width)
+    guide = cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY).astype(np.float32) / 255.0
+    smooth = _guided_filter(guide, prob, radius, 1e-3)
+    # Unsharp the soft transition slightly so hair keeps a crisp core.
+    smooth = smooth + 0.4 * (smooth - cv2.GaussianBlur(smooth, (0, 0), radius / 2))
+    # Remove low-alpha fringe that would otherwise read as a halo.
+    smooth = np.clip((smooth - 0.10) / 0.90, 0.0, 1.0)
+
+    binary = (prob >= 0.5).astype(np.uint8)
+    kernel = np.ones((band * 2 + 1, band * 2 + 1), np.uint8)
+    edge = (cv2.dilate(binary, kernel) - cv2.erode(binary, kernel)) > 0
+    alpha = np.where(edge, smooth, binary.astype(np.float32))
+    return _component_cleanup(alpha)
+
+
+def decontaminate(rgb: np.ndarray, alpha: np.ndarray) -> np.ndarray:
+    """Remove background colour bleeding from semi-transparent edge pixels.
+
+    The stored RGB is straight (not premultiplied), so at soft edges the original
+    background colour remains in RGB and shows as a fringe on a new background.
+    Estimate the local background from low-alpha pixels and invert the
+    compositing equation only where alpha is genuinely partial.
+    """
+    import cv2  # type: ignore
+
+    if alpha is None or alpha.size == 0:
+        return rgb
+    height, width = alpha.shape
+    if height < 4 or width < 4:
+        return rgb
+
+    sigma = max(1.0, min(height, width) / 300.0)
+    alpha_f = alpha[:, :, None].astype(np.float32)
+    weight = np.clip(1.0 - alpha, 0.0, 1.0)[:, :, None] ** 2
+    source = rgb.astype(np.float32)
+    numerator = cv2.GaussianBlur(source * weight, (0, 0), sigma)
+    denominator = cv2.GaussianBlur(weight, (0, 0), sigma)
+    if denominator.ndim == 2:
+        denominator = denominator[:, :, None]
+    background = numerator / np.maximum(denominator, 1e-6)
+    foreground = (source - (1.0 - alpha_f) * background) / np.maximum(alpha_f, 0.08)
+    blend = np.clip(4.0 * alpha_f * (1.0 - alpha_f), 0.0, 1.0)
+    cleaned = source * (1.0 - blend) + np.clip(foreground, 0.0, 255.0) * blend
+    return np.clip(cleaned, 0.0, 255.0).astype(np.uint8)
 
 
 def remove_background(
     image: Image.Image, alpha_matting: bool
-) -> tuple[np.ndarray, str]:
-    """Return an 8-bit alpha channel for ``image`` and the device used."""
-    prob, device = predict_mask(image)
+) -> tuple[np.ndarray, np.ndarray, str]:
+    """Return ``(rgb, alpha8, device)`` for a transparent cutout."""
+    prob, device, net, meta = _predict(image)
     full = resize_mask(prob, image.size)
-    alpha = refine_alpha(full, alpha_matting)
-    return np.clip(alpha * 255.0, 0, 255).round().astype(np.uint8), device
+    rgb = np.asarray(image.convert("RGB"), dtype=np.uint8)
+    if alpha_matting:
+        full = _detail_mask(image, full, net, meta, device)
+    alpha = refine_alpha(full, alpha_matting, rgb=rgb)
+    rgb = decontaminate(rgb, alpha)
+    alpha8 = np.clip(alpha * 255.0, 0, 255).round().astype(np.uint8)
+    return rgb, alpha8, device

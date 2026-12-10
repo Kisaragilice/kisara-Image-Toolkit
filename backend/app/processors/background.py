@@ -58,14 +58,12 @@ def process_background_removal(
         raise JobCanceled("Background removal cancelled.")
 
     progress(15, "Loading AI model")
-    rgb = np.asarray(image.convert("RGB"), dtype=np.uint8)
-
     if is_canceled():
         raise JobCanceled("Background removal cancelled.")
 
     progress(30, "Running AI cutout")
     try:
-        alpha, device = remove_background(image, bool(options.alpha_matting))
+        rgb, alpha, device = remove_background(image, bool(options.alpha_matting))
     except JobCanceled:
         raise
     except ProcessingError:
