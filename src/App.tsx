@@ -146,6 +146,10 @@ const tools: Tool[] = [
   { id: 'export', label: 'Export', icon: 'download', section: 'Export' },
 ]
 
+const MIN_ZOOM = 1
+const MAX_ZOOM = 8
+const ZOOM_STEP = 1.25
+
 const sectionMeta: Record<string, { icon: IconName; description: string }> = {
   Core: { icon: 'expand', description: 'prepareFiles' },
   Edit: { icon: 'sun', description: 'tunePixels' },
@@ -321,7 +325,6 @@ function App() {
   }, [])
   const [error, setError] = useState('')
   const [isDragging, setIsDragging] = useState(false)
-  const [zoom, setZoom] = useState(1)
   const [comparison, setComparison] = useState(50)
   const [settings, setSettings] = useState<ImageSettings>(emptySettings)
   const [settingsHistory, setSettingsHistory] = useState<{ past: ImageSettings[]; future: ImageSettings[] }>({ past: [], future: [] })
@@ -753,7 +756,6 @@ function App() {
     setProjectName('untitled-project')
     setActiveTool('compress')
     setError('')
-    setZoom(1)
     setSettingsImageId(null)
     setSettingsHistory({ past: [], future: [] })
     setOutputBlob(null)
@@ -1094,7 +1096,6 @@ function App() {
     mlStage={mlStage}
     pickedColor={pickedColor}
     settings={settings}
-    zoom={zoom}
     effectiveDimensions={effectiveDimensions}
     effectiveMimeType={effectiveMimeType}
     serverPhase={serverPhase}
@@ -1132,7 +1133,6 @@ function App() {
     onSelectImage={setActiveId}
     onSelectTool={selectTool}
     onBase64Import={importBase64}
-    onZoomChange={setZoom}
     onCanvasSample={sampleColor}
   />
 }
@@ -1289,7 +1289,6 @@ type WorkspaceProps = {
   mlStage: string
   pickedColor: string
   settings: ImageSettings
-  zoom: number
   effectiveDimensions: { width: number; height: number } | null
   effectiveMimeType: string | null
   serverPhase: ServerPhase
@@ -1326,11 +1325,10 @@ type WorkspaceProps = {
   onSelectImage: (id: string) => void
   onSelectTool: (id: string) => void
   onBase64Import: (value: string) => void
-  onZoomChange: (value: number) => void
   onCanvasSample: (event: PointerEvent<HTMLDivElement>) => void
 }
 
-function Workspace({ images, activeImage, activeTool, analysis, base64Data, batchError, batchItems, batchProcessing, batchProgress, canRedo, canUndo, comparison, error, exportName, fileInput, projectInput, isProcessing, outputBlob, processedUrl, processingError, mlProgress, mlStage, pickedColor, projectName, settings, zoom, effectiveDimensions, effectiveMimeType, serverPhase, serverProgress, serverStage, serverError, serverHealth, serverHealthError, serverOptions, onServerOptionChange, onUpscale, onCancelServer, onComparisonChange, onColorPick, onCropAspectChange, onCropChange, onDimensionChange, onCancelBatch, onExport, onExportFavicon, onExportIco, onExportBatch, onSaveProject, onExportNameChange, onFileChange, onProjectFileChange, onReset, onRedo, onScaleChange, onSettingsChange, onRotationChange, onSelectImage, onSelectTool, onSmartOptimize, onUndo, onBase64Import, onZoomChange, onCanvasSample }: WorkspaceProps) {
+function Workspace({ images, activeImage, activeTool, analysis, base64Data, batchError, batchItems, batchProcessing, batchProgress, canRedo, canUndo, comparison, error, exportName, fileInput, projectInput, isProcessing, outputBlob, processedUrl, processingError, mlProgress, mlStage, pickedColor, projectName, settings, effectiveDimensions, effectiveMimeType, serverPhase, serverProgress, serverStage, serverError, serverHealth, serverHealthError, serverOptions, onServerOptionChange, onUpscale, onCancelServer, onComparisonChange, onColorPick, onCropAspectChange, onCropChange, onDimensionChange, onCancelBatch, onExport, onExportFavicon, onExportIco, onExportBatch, onSaveProject, onExportNameChange, onFileChange, onProjectFileChange, onReset, onRedo, onScaleChange, onSettingsChange, onRotationChange, onSelectImage, onSelectTool, onSmartOptimize, onUndo, onBase64Import, onCanvasSample }: WorkspaceProps) {
   const { t } = useI18n()
   const enabledTools = tools.filter(isToolEnabled)
   const currentTool = enabledTools.find((tool) => tool.id === activeTool) ?? enabledTools[0]
@@ -1344,6 +1342,136 @@ function Workspace({ images, activeImage, activeTool, analysis, base64Data, batc
   const outputMimeType = effectiveMimeType ?? (settings.backgroundRemoval.enabled && settings.backgroundRemoval.mode === 'ml' ? 'image/png' : getOutputMimeType(settings.outputFormat, activeImage.file.type))
   const serverMode = isServerTool(activeTool)
   const translatedTool = t(translationKey(currentTool.id))
+
+  const [zoom, setZoom] = useState(1)
+  const [pan, setPan] = useState({ x: 0, y: 0 })
+  const stageRef = useRef<HTMLDivElement | null>(null)
+  const [stageSize, setStageSize] = useState({ width: 0, height: 0 })
+  const [naturalSize, setNaturalSize] = useState({ width: 1, height: 1 })
+  const [naturalLoaded, setNaturalLoaded] = useState(false)
+  const activePointers = useRef(new Map<number, { x: number; y: number }>())
+  const dragState = useRef<{ x: number; y: number; panX: number; panY: number } | null>(null)
+  const pinchState = useRef<{ distance: number; zoom: number; panX: number; panY: number; midX: number; midY: number } | null>(null)
+
+  useEffect(() => {
+    setZoom(1)
+    setPan({ x: 0, y: 0 })
+  }, [activeImage.id])
+
+  useEffect(() => {
+    const element = stageRef.current
+    if (!element) return
+    const measure = () => setStageSize({ width: element.clientWidth, height: element.clientHeight })
+    measure()
+    const observer = new ResizeObserver(measure)
+    observer.observe(element)
+    return () => observer.disconnect()
+  }, [])
+
+  useEffect(() => {
+    let cancelled = false
+    setNaturalLoaded(false)
+    const image = new Image()
+    image.onload = () => {
+      if (!cancelled && image.naturalWidth && image.naturalHeight) {
+        setNaturalSize({ width: image.naturalWidth, height: image.naturalHeight })
+        setNaturalLoaded(true)
+      }
+    }
+    image.src = previewUrl
+    return () => { cancelled = true }
+  }, [previewUrl])
+
+  const compactStage = stageSize.width > 0 && stageSize.width <= 620
+  const maxFrameWidth = stageSize.width * (compactStage ? 0.9 : 0.73)
+  const maxFrameHeight = compactStage
+    ? stageSize.height * 0.82
+    : Math.min(stageSize.height * 0.78, typeof window === 'undefined' ? 500 : window.innerHeight * 0.52, 500)
+  const fitScale = stageSize.width > 0 && stageSize.height > 0
+    ? Math.min(maxFrameWidth / naturalSize.width, maxFrameHeight / naturalSize.height, 1)
+    : 1
+  const frameWidth = Math.max(1, naturalSize.width * fitScale * zoom)
+  const frameHeight = Math.max(1, naturalSize.height * fitScale * zoom)
+  const frameReady = naturalLoaded && stageSize.width > 0 && stageSize.height > 0
+
+  const clampPan = (value: { x: number; y: number }, zoomValue: number) => {
+    const width = naturalSize.width * fitScale * zoomValue
+    const height = naturalSize.height * fitScale * zoomValue
+    const maxX = Math.max(0, (width - stageSize.width) / 2)
+    const maxY = Math.max(0, (height - stageSize.height) / 2)
+    return { x: Math.min(maxX, Math.max(-maxX, value.x)), y: Math.min(maxY, Math.max(-maxY, value.y)) }
+  }
+
+  const updateZoom = (next: number) => {
+    const value = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, next))
+    setZoom(value)
+    setPan((current) => clampPan(current, value))
+  }
+
+  const resetView = () => {
+    setZoom(1)
+    setPan({ x: 0, y: 0 })
+  }
+
+  const pointerDistance = (a: { x: number; y: number }, b: { x: number; y: number }) => Math.hypot(a.x - b.x, a.y - b.y)
+  const pointerMidpoint = (a: { x: number; y: number }, b: { x: number; y: number }) => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 })
+
+  function onStagePointerDown(event: PointerEvent<HTMLDivElement>) {
+    if (activeTool === 'crop') return
+    if ((event.target as HTMLElement).closest('.comparison-control')) return
+    activePointers.current.set(event.pointerId, { x: event.clientX, y: event.clientY })
+    if (activePointers.current.size === 1) {
+      dragState.current = { x: event.clientX, y: event.clientY, panX: pan.x, panY: pan.y }
+      pinchState.current = null
+    } else if (activePointers.current.size === 2) {
+      const [first, second] = [...activePointers.current.values()]
+      const midpoint = pointerMidpoint(first, second)
+      pinchState.current = { distance: Math.max(1, pointerDistance(first, second)), zoom, panX: pan.x, panY: pan.y, midX: midpoint.x, midY: midpoint.y }
+      dragState.current = null
+    }
+    if (zoom > 1 || activePointers.current.size > 1) {
+      for (const pointerId of activePointers.current.keys()) {
+        if (!event.currentTarget.hasPointerCapture(pointerId)) event.currentTarget.setPointerCapture(pointerId)
+      }
+    }
+  }
+
+  function onStagePointerMove(event: PointerEvent<HTMLDivElement>) {
+    if (!activePointers.current.has(event.pointerId)) return
+    activePointers.current.set(event.pointerId, { x: event.clientX, y: event.clientY })
+    if (activePointers.current.size >= 2 && pinchState.current) {
+      const [first, second] = [...activePointers.current.values()]
+      const start = pinchState.current
+      const distance = Math.max(1, pointerDistance(first, second))
+      const midpoint = pointerMidpoint(first, second)
+      const targetZoom = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, start.zoom * (distance / start.distance)))
+      const ratio = targetZoom / start.zoom
+      const bounds = event.currentTarget.getBoundingClientRect()
+      const centerX = bounds.left + bounds.width / 2
+      const centerY = bounds.top + bounds.height / 2
+      const nextPan = {
+        x: (midpoint.x - centerX) - ratio * ((start.midX - centerX) - start.panX),
+        y: (midpoint.y - centerY) - ratio * ((start.midY - centerY) - start.panY),
+      }
+      setZoom(targetZoom)
+      setPan(clampPan(nextPan, targetZoom))
+    } else if (activePointers.current.size === 1 && dragState.current && zoom > 1) {
+      const start = dragState.current
+      setPan(clampPan({ x: start.panX + (event.clientX - start.x), y: start.panY + (event.clientY - start.y) }, zoom))
+    }
+  }
+
+  function onStagePointerEnd(event: PointerEvent<HTMLDivElement>) {
+    activePointers.current.delete(event.pointerId)
+    if (activePointers.current.size < 2) pinchState.current = null
+    if (activePointers.current.size === 0) {
+      dragState.current = null
+    } else if (activePointers.current.size === 1) {
+      const [remaining] = [...activePointers.current.values()]
+      dragState.current = { x: remaining.x, y: remaining.y, panX: pan.x, panY: pan.y }
+    }
+    if (event.currentTarget.hasPointerCapture?.(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId)
+  }
   return <main className="workspace-shell">
     <a className="skip-link" href="#workspace-canvas">Skip to image canvas</a>
     <header className="workspace-topbar">
@@ -1388,12 +1516,28 @@ function Workspace({ images, activeImage, activeTool, analysis, base64Data, batc
             </button>)}
             <button className="add-image-button" type="button" aria-label="Add images" onClick={() => fileInput.current?.click()}><Icon name="plus" size={16} /></button>
           </div>
-          <div className="canvas-controls"><button className="icon-button" aria-label="Zoom out" type="button" onClick={() => onZoomChange(Math.max(0.5, zoom - 0.1))}><Icon name="minus" size={16} /></button><span>{Math.round(zoom * 100)}%</span><button className="icon-button" aria-label="Zoom in" type="button" onClick={() => onZoomChange(Math.min(2, zoom + 0.1))}><Icon name="plus" size={16} /></button><span className="control-divider" /><button className="view-button" type="button" onClick={() => onZoomChange(1)}>Fit <Icon name="chevron" size={13} /></button></div>
+          <div className="canvas-controls">
+            <button className="icon-button" aria-label="Zoom out" type="button" disabled={zoom <= MIN_ZOOM} onClick={() => updateZoom(zoom / ZOOM_STEP)}><Icon name="minus" size={16} /></button>
+            <span className="zoom-value">{Math.round(zoom * 100)}%</span>
+            <button className="icon-button" aria-label="Zoom in" type="button" disabled={zoom >= MAX_ZOOM} onClick={() => updateZoom(zoom * ZOOM_STEP)}><Icon name="plus" size={16} /></button>
+            <span className="control-divider" />
+            <button className="view-button" type="button" aria-label="Reset zoom and position" onClick={resetView}>Reset <Icon name="refresh" size={13} /></button>
           </div>
-           <div className={`canvas-stage checkerboard ${activeTool === 'color-picker' ? 'is-sampling' : ''}`} onPointerDown={activeTool === 'color-picker' ? onCanvasSample : undefined}>
-            <div className="image-frame" style={{ transform: `scale(${zoom})` }}>
-              <img className="preview-image" src={previewUrl} alt={activeImage.file.name} />
-              <div className="comparison-overlay" style={{ width: `${comparison}%` }}><img className="preview-image" src={activeImage.url} alt="Original image comparison" /></div>
+          </div>
+           <div
+             ref={stageRef}
+             className={`canvas-stage checkerboard ${activeTool === 'color-picker' ? 'is-sampling' : ''} ${zoom > 1 ? 'is-zoomed' : ''}`}
+             onPointerDown={activeTool === 'color-picker' ? onCanvasSample : onStagePointerDown}
+             onPointerMove={onStagePointerMove}
+             onPointerUp={onStagePointerEnd}
+             onPointerCancel={onStagePointerEnd}
+           >
+            <div
+              className={`image-frame ${frameReady ? '' : 'is-measuring'}`}
+              style={{ width: `${frameWidth}px`, height: `${frameHeight}px`, transform: `translate3d(${pan.x}px, ${pan.y}px, 0)` }}
+            >
+              <img className="preview-image" src={previewUrl} alt={activeImage.file.name} draggable={false} />
+              <div className="comparison-overlay" style={{ clipPath: `inset(0 ${Math.max(0, 100 - comparison)}% 0 0)` }}><img className="preview-image" src={activeImage.url} alt="Original image comparison" draggable={false} /></div>
               <div className="comparison-handle" style={{ left: `${comparison}%` }}><span><Icon name="compare" size={14} /></span></div>
               {activeTool === 'crop' && <CropOverlay crop={settings.crop} imageWidth={activeImage.width} imageHeight={activeImage.height} onCropChange={onCropChange} />}
             </div>

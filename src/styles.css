@@ -210,15 +210,20 @@ a { color: inherit; text-decoration: none; }
 .add-image-button:hover { border-color: var(--accent); color: var(--accent); }
 .canvas-controls { display: flex; align-items: center; gap: 3px; color: var(--text-muted); font-family: var(--mono); font-size: 9px; }
 .canvas-controls .icon-button { width: 25px; height: 25px; }
+.canvas-controls .icon-button:disabled { opacity: .35; cursor: not-allowed; }
+.zoom-value { min-width: 34px; text-align: center; }
 .control-divider { width: 1px; height: 16px; margin: 0 8px; background: var(--border); }
 .view-button { display: flex; align-items: center; gap: 5px; padding: 4px 3px 4px 8px; border: 0; background: transparent; color: var(--text-secondary); font-family: var(--mono); font-size: 9px; }
 .view-button:hover { color: var(--text); }
-.canvas-stage { position: relative; display: grid; place-items: center; flex: 1; min-height: 0; overflow: hidden; }
+.canvas-stage { position: relative; display: grid; place-items: center; flex: 1; min-height: 0; overflow: hidden; touch-action: pan-y; }
 .checkerboard { background-color: #18181c; background-image: linear-gradient(45deg, #202024 25%, transparent 25%), linear-gradient(-45deg, #202024 25%, transparent 25%), linear-gradient(45deg, transparent 75%, #202024 75%), linear-gradient(-45deg, transparent 75%, #202024 75%); background-position: 0 0, 0 8px, 8px -8px, -8px 0; background-size: 16px 16px; }
-.image-frame { position: relative; max-width: 73%; max-height: 72%; transition: transform .2s ease; box-shadow: 0 17px 35px rgba(0, 0, 0, .27); }
-.preview-image { display: block; max-width: 100%; max-height: min(52vh, 500px); width: auto; height: auto; object-fit: contain; }
-.comparison-overlay { position: absolute; inset: 0 auto 0 0; overflow: hidden; border-right: 1px solid rgba(255, 255, 255, .8); }
-.comparison-overlay .preview-image { max-width: none; height: 100%; }
+.canvas-stage.is-zoomed { cursor: grab; }
+.canvas-stage.is-zoomed:active { cursor: grabbing; }
+.image-frame { position: relative; flex: none; box-shadow: 0 17px 35px rgba(0, 0, 0, .27); touch-action: none; user-select: none; -webkit-user-select: none; }
+.image-frame.is-measuring { visibility: hidden; }
+.preview-image { position: absolute; inset: 0; display: block; width: 100%; height: 100%; object-fit: cover; pointer-events: none; -webkit-user-drag: none; }
+.comparison-overlay { position: absolute; inset: 0; overflow: hidden; }
+.comparison-overlay .preview-image { position: absolute; inset: 0; width: 100%; height: 100%; max-width: none; object-fit: cover; }
 .comparison-handle { position: absolute; top: 0; bottom: 0; width: 1px; background: rgba(255, 255, 255, .8); transform: translateX(-1px); pointer-events: none; }
 .comparison-handle span { display: grid; place-items: center; position: absolute; top: 50%; left: 50%; width: 26px; height: 26px; border: 1px solid rgba(255, 255, 255, .6); border-radius: 50%; background: rgba(13, 13, 15, .8); color: #fff; transform: translate(-50%, -50%); }
 .crop-interaction-surface { position: absolute; z-index: 3; inset: 0; }
@@ -456,13 +461,15 @@ a { color: inherit; text-decoration: none; }
   .tool-button { flex: 0 0 auto; flex-direction: column; justify-content: center; width: auto; min-width: 65px; min-height: 46px; gap: 3px; padding: 3px 8px; font-size: 8px; text-align: center; }
   .tool-button span { white-space: nowrap; }
   .tool-button small { display: none; }
-  .canvas-panel { flex: 1; min-height: 360px; }
-  .canvas-toolbar { padding: 0 14px; }
+  .canvas-panel { flex: 0 0 auto; min-height: calc(46svh + 96px); }
+  .canvas-toolbar { padding: 0 14px; gap: 8px; overflow-x: auto; }
   .canvas-controls { gap: 0; }
-  .control-divider, .view-button { display: none; }
-  .canvas-stage { min-height: 300px; }
-  .image-frame { max-width: 84%; max-height: 62%; }
-  .preview-image { max-height: 42vh; }
+  .control-divider { display: none; }
+  .view-button { padding: 0 4px; font-size: 8px; }
+  .canvas-controls .icon-button { width: 32px; height: 32px; }
+  .canvas-stage { min-height: 0; }
+  .comparison-control { gap: 8px; padding: 7px 10px; }
+  .comparison-control input { width: 128px; }
   .settings-panel { position: relative; inset: auto; width: auto; border-top: 1px solid var(--border); border-left: 0; box-shadow: none; }
   .settings-heading { padding: 18px 16px; }
   .settings-content { padding: 18px 16px; }
