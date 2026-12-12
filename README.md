@@ -46,6 +46,109 @@ throw three quarters of it away. The conservative 2x output gets a mild unsharp 
 | Browser AI (offline/private use) | Local colour cutout and on-device AI cutout (`@imgly/background-removal`) | Browser WebGPU/WASM |
 | Workflow | Drag and drop, paste, multi-image queue, batch ZIP, before/after slider, dark/light theme, progress and cancel, temporary files | Browser + server |
 
+### Technology stack
+
+Kisara is a TypeScript/React frontend, a Python/FastAPI backend and a Vulkan/NCNN inference
+worker. There is no database and no third-party image API: Redis stores queue metadata, while
+uploads and results live on the local filesystem.
+
+```text
+Browser: React 19 + TypeScript 5.9 + Vite 7
+         Canvas 2D / Web Workers / Service Worker (PWA)
+         @imgly/background-removal (WebGPU/WASM) for local cutout
+   │
+   │  multipart /api requests + JSON polling
+   ▼
+Nginx 1.27 (static frontend + reverse proxy)
+   │
+   ▼
+FastAPI 0.115 (Python 3.12) ── Redis 7 / RQ 2.1
+   ├── worker-cpu: OpenCV 4.10 + Pillow 11 + NumPy 2.1
+   └── worker-gpu: upscayl-bin / NCNN + Vulkan
+                   vision.cpp / ggml + BiRefNet GGUF
+```
+
+#### Languages and runtimes
+
+| Layer | Language / runtime | Notes |
+| --- | --- | --- |
+| Frontend | TypeScript 5.9 + TSX, CSS, HTML | React 19, built by Vite 7 |
+| Backend | Python 3.12 | FastAPI, RQ workers, Pillow/OpenCV |
+| Native model tooling | C++ | ncnn `onnx2ncnn`, built from source in a discarded build stage |
+| Scripts / deployment | POSIX shell, Dockerfile, YAML | Worker entrypoints, Compose, `.env` |
+
+#### Frontend stack
+
+| Technology | Version | Role |
+| --- | --- | --- |
+| React / React DOM | 19.x | UI and workspace |
+| TypeScript | 5.9.x | Type-safe application code |
+| Vite | 7.x | Dev server and production build |
+| Canvas 2D API | browser | Crop, rotate, flip, filters and previews |
+| Web Workers | browser | Off-main-thread processing |
+| Service Worker / PWA | browser | Installable shell and offline browser editing |
+| `@imgly/background-removal` | 1.7.x | On-device AI cutout |
+| `onnxruntime-web` | 1.21.x | WebGPU/WASM runtime for the local model |
+| JSZip | 3.10.x | Browser-side batch ZIP |
+| Vitest | 3.2.x | Unit tests |
+| Playwright | 1.62.x | End-to-end tests |
+| ESLint | 9.33.x | Linting |
+
+The UI uses hand-written CSS (dark/light theme), not a component framework. Server calls use
+the browser `fetch` API against the same origin.
+
+#### Backend stack
+
+| Technology | Version | Role |
+| --- | --- | --- |
+| Python | 3.12 | Runtime |
+| FastAPI | 0.115.6 | REST API, validation, OpenAPI docs |
+| Uvicorn | 0.34.0 | ASGI server |
+| Pydantic | 2.10.5 | Request/settings schemas |
+| RQ | 2.1.0 | Redis-backed job queue and workers |
+| redis-py | 5.2.1 | Redis client |
+| python-multipart | 0.0.20 | Upload parsing |
+| Pillow | 11.1.0 | Image decode/encode |
+| pillow-avif-plugin | 1.4.6 | AVIF support |
+| OpenCV headless | 4.10.0.84 | CPU filters, resize, denoise, sharpening |
+| NumPy | 2.1.3 | Array and mask operations |
+| ncnn Python bindings | 1.0.20261020 | ISNet NCNN fallback inference |
+| pytest / httpx | 8.3.4 / 0.28.1 | Backend tests (development) |
+
+The API is REST/JSON over multipart uploads. FastAPI exposes interactive OpenAPI documentation
+at `/api/docs`.
+
+#### GPU and inference stack
+
+| Technology | Role |
+| --- | --- |
+| Vulkan 1.1+ | GPU API used by both upscaling and background removal |
+| NCNN | Neural-network inference framework |
+| `upscayl-bin` (20251207-174704) | Vulkan CLI that runs Real-ESRGAN NCNN models |
+| Real-ESRGAN | 2x/4x super-resolution model family |
+| `vision.cpp` 0.3.0 + ggml | Vulkan runtime for BiRefNet GGUF |
+| BiRefNet F16 GGUF | Primary background-removal network |
+| ISNet NCNN | Background-removal fallback |
+| Mesa RADV | AMD Vulkan driver in the container |
+| Mesa lavapipe | Software Vulkan fallback (CPU) |
+| NVIDIA Vulkan driver | NVIDIA GPU path (no CUDA required) |
+| libavif / `avifenc` | AVIF encoding fallback |
+
+#### Infrastructure
+
+| Component | Version | Role |
+| --- | --- | --- |
+| Docker Engine + Compose | 24+ / v2 | Deployment |
+| Nginx | 1.27 Alpine | Static frontend and `/api` reverse proxy |
+| Redis | 7 Alpine | Queue broker and job metadata |
+| Node.js | 22 Alpine (build only) | Frontend build stage |
+| Python base image | 3.12 slim-bookworm | Backend runtime |
+| Debian build image | bookworm-slim | CMake/g++ build of `onnx2ncnn` |
+
+Storage is intentionally simple: Redis holds job state and the local `kisara_data` volume holds
+temporary uploads/results. There is no SQL database, no object storage and no external service
+call during normal processing.
+
 ### How it works
 
 #### Request lifecycle
@@ -691,6 +794,109 @@ gambar 4x lalu membuang 75%-nya. Output 2x yang konservatif diberi unsharp mask 
 | GPU server | Upscaling Real-ESRGAN NCNN Vulkan 2x / 4x | RQ worker `gpu`, `upscayl-bin` |
 | AI browser (offline/privasi) | Cutout lokal dan AI cutout on-device (`@imgly/background-removal`) | Browser WebGPU/WASM |
 | Workflow | Drag and drop, paste, antrean multi-gambar, batch ZIP, slider before/after, tema gelap/terang, progres dan cancel, file sementara | Browser + server |
+
+### Teknologi yang dipakai
+
+Kisara terdiri dari frontend TypeScript/React, backend Python/FastAPI, dan worker inferensi
+Vulkan/NCNN. Tidak ada database dan tidak ada API gambar pihak ketiga: Redis menyimpan metadata
+antrean, sedangkan upload dan hasil disimpan di filesystem lokal.
+
+```text
+Browser: React 19 + TypeScript 5.9 + Vite 7
+         Canvas 2D / Web Worker / Service Worker (PWA)
+         @imgly/background-removal (WebGPU/WASM) untuk cutout lokal
+   │
+   │  request multipart /api + polling JSON
+   ▼
+Nginx 1.27 (frontend statis + reverse proxy)
+   │
+   ▼
+FastAPI 0.115 (Python 3.12) ── Redis 7 / RQ 2.1
+   ├── worker-cpu: OpenCV 4.10 + Pillow 11 + NumPy 2.1
+   └── worker-gpu: upscayl-bin / NCNN + Vulkan
+                   vision.cpp / ggml + BiRefNet GGUF
+```
+
+#### Bahasa dan runtime
+
+| Lapisan | Bahasa / runtime | Keterangan |
+| --- | --- | --- |
+| Frontend | TypeScript 5.9 + TSX, CSS, HTML | React 19, di-build dengan Vite 7 |
+| Backend | Python 3.12 | FastAPI, worker RQ, Pillow/OpenCV |
+| Tooling model native | C++ | `onnx2ncnn` dari ncnn, di-build dari source di build stage sementara |
+| Script / deployment | POSIX shell, Dockerfile, YAML | Entrypoint worker, Compose, `.env` |
+
+#### Stack frontend
+
+| Teknologi | Versi | Peran |
+| --- | --- | --- |
+| React / React DOM | 19.x | UI dan workspace |
+| TypeScript | 5.9.x | Kode aplikasi yang type-safe |
+| Vite | 7.x | Dev server dan build produksi |
+| Canvas 2D API | browser | Crop, rotate, flip, filter, dan preview |
+| Web Worker | browser | Proses di luar main thread |
+| Service Worker / PWA | browser | Shell yang bisa di-install dan editing offline di browser |
+| `@imgly/background-removal` | 1.7.x | Cutout AI on-device |
+| `onnxruntime-web` | 1.21.x | Runtime WebGPU/WASM untuk model lokal |
+| JSZip | 3.10.x | ZIP batch di browser |
+| Vitest | 3.2.x | Unit test |
+| Playwright | 1.62.x | End-to-end test |
+| ESLint | 9.33.x | Linting |
+
+UI memakai CSS tulis tangan (tema gelap/terang), bukan framework komponen. Panggilan ke server
+memakai `fetch` bawaan browser ke origin yang sama.
+
+#### Stack backend
+
+| Teknologi | Versi | Peran |
+| --- | --- | --- |
+| Python | 3.12 | Runtime |
+| FastAPI | 0.115.6 | REST API, validasi, dokumentasi OpenAPI |
+| Uvicorn | 0.34.0 | Server ASGI |
+| Pydantic | 2.10.5 | Skema request dan settings |
+| RQ | 2.1.0 | Antrean job dan worker berbasis Redis |
+| redis-py | 5.2.1 | Client Redis |
+| python-multipart | 0.0.20 | Parsing upload |
+| Pillow | 11.1.0 | Decode/encode gambar |
+| pillow-avif-plugin | 1.4.6 | Dukungan AVIF |
+| OpenCV headless | 4.10.0.84 | Filter CPU, resize, denoise, sharpening |
+| NumPy | 2.1.3 | Operasi array dan mask |
+| Binding Python ncnn | 1.0.20261020 | Inferensi fallback ISNet NCNN |
+| pytest / httpx | 8.3.4 / 0.28.1 | Test backend (development) |
+
+API berbentuk REST/JSON dengan upload multipart. FastAPI menyediakan dokumentasi OpenAPI
+interaktif di `/api/docs`.
+
+#### Stack GPU dan inferensi
+
+| Teknologi | Peran |
+| --- | --- |
+| Vulkan 1.1+ | API GPU untuk upscaling dan background removal |
+| NCNN | Framework inferensi neural network |
+| `upscayl-bin` (20251207-174704) | CLI Vulkan untuk model Real-ESRGAN NCNN |
+| Real-ESRGAN | Keluarga model super-resolution 2x/4x |
+| `vision.cpp` 0.3.0 + ggml | Runtime Vulkan untuk BiRefNet GGUF |
+| BiRefNet F16 GGUF | Jaringan utama background removal |
+| ISNet NCNN | Fallback background removal |
+| Mesa RADV | Driver Vulkan AMD di dalam container |
+| Mesa lavapipe | Fallback Vulkan software (CPU) |
+| Driver Vulkan NVIDIA | Jalur GPU NVIDIA (tanpa CUDA) |
+| libavif / `avifenc` | Fallback encoding AVIF |
+
+#### Infrastruktur
+
+| Komponen | Versi | Peran |
+| --- | --- | --- |
+| Docker Engine + Compose | 24+ / v2 | Deployment |
+| Nginx | 1.27 Alpine | Frontend statis dan reverse proxy `/api` |
+| Redis | 7 Alpine | Broker antrean dan metadata job |
+| Node.js | 22 Alpine (hanya build) | Build stage frontend |
+| Image dasar Python | 3.12 slim-bookworm | Runtime backend |
+| Image build Debian | bookworm-slim | Build CMake/g++ untuk `onnx2ncnn` |
+
+Penyimpanan sengaja dibuat sederhana: Redis menyimpan status job dan volume lokal `kisara_data`
+menyimpan upload/hasil sementara. Tidak ada database SQL, object storage, atau panggilan layanan
+eksternal saat pemrosesan normal.
 
 ### Cara kerja
 
