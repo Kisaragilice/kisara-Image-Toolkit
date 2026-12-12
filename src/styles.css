@@ -72,10 +72,6 @@ a { color: inherit; text-decoration: none; }
 .local-pill { display: inline-flex; align-items: center; gap: 7px; margin-left: auto; color: var(--text-secondary); font-family: var(--mono); font-size: 10px; letter-spacing: .02em; }
 .local-pill span, .saved-status span { width: 6px; height: 6px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 3px rgba(245, 197, 66, .1); }
 .landing-nav-actions, .info-nav-actions { display: flex; align-items: center; gap: 14px; margin-left: auto; }
-.language-switcher { display: inline-flex; align-items: center; gap: 7px; color: var(--text-muted); font-family: var(--mono); font-size: 9px; }
-.language-switcher span { display: none; }
-.language-switcher select { min-height: 27px; padding: 0 7px; border: 1px solid var(--border); border-radius: 5px; outline: 0; background: var(--surface); color: var(--text-secondary); font-family: var(--mono); font-size: 9px; }
-.language-switcher select:focus { border-color: var(--accent); box-shadow: 0 0 0 2px rgba(245, 197, 66, .1); }
 .hero { display: grid; grid-template-columns: minmax(0, 1fr) minmax(390px, 480px); gap: clamp(50px, 9vw, 150px); align-items: center; max-width: 1200px; min-height: calc(100vh - 142px); margin: 0 auto; padding: 82px 32px 100px; }
 .hero-copy { position: relative; z-index: 1; padding-left: 5%; }
 .eyebrow { display: flex; align-items: center; gap: 11px; margin: 0 0 25px; color: var(--text-muted); font-family: var(--mono); font-size: 10px; letter-spacing: .08em; text-transform: uppercase; }

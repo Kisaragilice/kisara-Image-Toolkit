@@ -278,11 +278,6 @@ function Logo({ compact = false }: { compact?: boolean }) {
   </a>
 }
 
-function LanguageSwitcher() {
-  const { language, setLanguage, t } = useI18n()
-  return <label className="language-switcher"><span>{t('language')}</span><select value={language} onChange={(event) => setLanguage(event.target.value as 'en' | 'tr')} aria-label={t('language')}><option value="en">{t('english')}</option><option value="tr">{t('turkish')}</option></select></label>
-}
-
 type Theme = 'dark' | 'light'
 
 function readTheme(): Theme {
@@ -1182,7 +1177,7 @@ function Landing(props: UploadProps) {
         <a href="https://github.com/Kisaragilice/kisara-Image-Toolkit" target="_blank" rel="noreferrer">{t('github')} <Icon name="arrow" size={14} /></a>
         <a className="nav-site-button" href="https://github.com/Kisaragilice/kisara-Image-Toolkit" target="_blank" rel="noreferrer">{t('repository')} <Icon name="arrow" size={13} /></a>
       </nav>
-      <div className="landing-nav-actions"><ThemeSwitcher /><LanguageSwitcher /><span className="local-pill"><span /> {t('local')}</span></div>
+      <div className="landing-nav-actions"><ThemeSwitcher /><span className="local-pill"><span /> {t('local')}</span></div>
     </header>
     <section className="hero" aria-labelledby="hero-title">
       <div className="hero-copy">
@@ -1224,7 +1219,7 @@ function InfoPage({ page }: { page: 'features' | 'privacy' }) {
         <a className={!isFeatures ? 'is-current' : ''} href="./?page=privacy">{t('privacy')}</a>
         <a href="https://github.com/Kisaragilice/kisara-Image-Toolkit" target="_blank" rel="noreferrer">{t('github')} <Icon name="arrow" size={14} /></a>
       </nav>
-      <div className="info-nav-actions"><ThemeSwitcher /><LanguageSwitcher /><a className="button button-secondary info-back" href="./">{t('openKisara')} <Icon name="arrow" size={14} /></a></div>
+      <div className="info-nav-actions"><ThemeSwitcher /><a className="button button-secondary info-back" href="./">{t('openKisara')} <Icon name="arrow" size={14} /></a></div>
     </header>
     <section className="info-hero" aria-labelledby="info-title">
       <a className="info-back-link" href="./"><Icon name="arrow" size={14} /> {t('backWorkspace')}</a>
@@ -1351,7 +1346,7 @@ function Workspace({ images, activeImage, activeTool, analysis, base64Data, batc
         <button className="button button-primary project-action" type="button" disabled={isProcessing} onClick={onSaveProject}>{t('saveProject')} <Icon name="download" size={14} /></button>
         <button className="icon-button" aria-label="Undo" type="button" disabled={!canUndo} onClick={onUndo}><Icon name="refresh" size={17} /></button>
         <button className="icon-button redo-button" aria-label="Redo" type="button" disabled={!canRedo} onClick={onRedo}><Icon name="refresh" size={17} /></button>
-        <LanguageSwitcher /><ThemeSwitcher /><button className="button button-secondary" type="button" onClick={onReset}>{t('newProject')} <span className="shortcut">⌘ N</span></button>
+        <ThemeSwitcher /><button className="button button-secondary" type="button" onClick={onReset}>{t('newProject')} <span className="shortcut">⌘ N</span></button>
       </div>
     </header>
     <div className="workspace-body">

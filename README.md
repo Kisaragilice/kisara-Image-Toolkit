@@ -687,7 +687,7 @@ rebuild the backend image to restore the AVIF dependencies.
 │   │   ├── api.ts              FastAPI job client
 │   │   ├── server-tools.ts     Server tool routing and request payloads
 │   │   ├── image-processing.ts Browser crop/rotate/adjust/render pipeline
-│   │   ├── i18n.tsx            English/Turkish UI strings
+│   │   ├── i18n.tsx            English UI strings
 │   │   └── ...                 Projects, analysis, workers, smart optimize
 │   └── styles.css              Dark/light theme and workspace styles
 ├── public/                     PWA assets and service worker
