@@ -50,8 +50,8 @@ class JobOptions(BaseModel):
     sharpen_radius: float = Field(default=1.5, ge=0.3, le=10.0)
 
     scale: Literal[2, 4] = 2
-    model: UpscaleModel = Field(default="realesrgan-x4plus", max_length=80, pattern=r"^[A-Za-z0-9._-]+$")
-    tile: int = Field(default=256, ge=0, le=2048)
+    model: UpscaleModel = Field(default="auto", max_length=80, pattern=r"^[A-Za-z0-9._-]+$")
+    tile: int = Field(default=384, ge=0, le=2048)
 
     alpha_matting: bool = False
 

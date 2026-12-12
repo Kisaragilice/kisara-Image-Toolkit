@@ -63,12 +63,33 @@ RUN pip install --no-cache-dir onnx onnxsim \
     && test -f "/opt/removal/models/${REMOVAL_MODEL}.bin"
 
 # ---------------------------------------------------------------------------
+# Convert Real-ESRGAN x2plus to ncnn. The official release has no 2x photo
+# model, and running a 4x model then downscaling wastes ~4x the GPU time.
+# ---------------------------------------------------------------------------
+FROM python:3.12-slim-bookworm AS upscale-models
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ca-certificates libprotobuf32 \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY --from=onnx2ncnn-build /onnx2ncnn /usr/local/bin/onnx2ncnn
+COPY docker/prepare-upscale-model.py /usr/local/bin/prepare-upscale-model.py
+
+RUN pip install --no-cache-dir onnx onnxsim \
+    && python /usr/local/bin/prepare-upscale-model.py \
+        --output-dir /opt/upscale-models \
+        --onnx2ncnn /usr/local/bin/onnx2ncnn \
+    && test -f /opt/upscale-models/realesrgan-x2plus.param \
+    && test -f /opt/upscale-models/realesrgan-x2plus.bin
+
+# ---------------------------------------------------------------------------
 # Runtime image
 # ---------------------------------------------------------------------------
 FROM python:3.12-slim-bookworm
 
 ARG REALESRGAN_VERSION=0.2.5.0
 ARG REALESRGAN_ARCHIVE=realesrgan-ncnn-vulkan-20220424-ubuntu.zip
+ARG UPSCAYL_NCNN_VERSION=20251207-174704
 ARG VISIONCPP_VERSION=0.3.0
 ARG BIREFNET_MODEL_URL=https://huggingface.co/Acly/BiRefNet-GGUF/resolve/main/BiRefNet-F16.gguf
 
@@ -120,8 +141,8 @@ RUN set -eux; \
         -o /opt/removal/models/BiRefNet-F16.gguf; \
     test -s /opt/removal/models/BiRefNet-F16.gguf
 
-# The official Real-ESRGAN NCNN Vulkan release bundles the executable and all
-# three models. The worker entrypoint copies them into the persistent volume.
+# The official Real-ESRGAN release bundles the executable and the BSD-licensed
+# 4x/anime models. The worker entrypoint copies them into the persistent volume.
 RUN set -eux; \
     curl -fL --retry 4 --retry-delay 3 \
         "https://github.com/xinntao/Real-ESRGAN/releases/download/v${REALESRGAN_VERSION}/${REALESRGAN_ARCHIVE}" \
@@ -135,6 +156,36 @@ RUN set -eux; \
     cp -a "$MODELS"/. /opt/realesrgan/models/; \
     rm -rf /tmp/realesrgan /tmp/realesrgan.zip; \
     test -f /opt/realesrgan/models/realesrgan-x4plus.param
+
+# The upscayl-ncnn CLI is a small, actively maintained Vulkan frontend for the
+# same ncnn models. Unlike the 2022 Real-ESRGAN binary it can load the x2plus
+# network and writes the requested output scale directly, avoiding a huge 4x
+# intermediate file when the user asks for 2x.
+RUN set -eux; \
+    curl -fL --retry 4 --retry-delay 3 \
+        "https://github.com/upscayl/upscayl-ncnn/releases/download/${UPSCAYL_NCNN_VERSION}/upscayl-bin-${UPSCAYL_NCNN_VERSION}-linux.zip" \
+        -o /tmp/upscayl.zip; \
+    mkdir -p /tmp/upscayl /opt/upscayl; \
+    unzip -q /tmp/upscayl.zip -d /tmp/upscayl; \
+    BIN="$(find /tmp/upscayl -maxdepth 3 -type f -name upscayl-bin | head -n 1)"; \
+    test -n "$BIN"; \
+    install -m 0755 "$BIN" /opt/upscayl/upscayl-bin; \
+    rm -rf /tmp/upscayl /tmp/upscayl.zip; \
+    test -x /opt/upscayl/upscayl-bin
+
+# Bake in the x2plus model and the compact general model. Both are BSD-licensed
+# Real-ESRGAN checkpoints, so the model volume stays redistributable.
+COPY --from=upscale-models /opt/upscale-models /opt/upscale-models
+RUN set -eux; \
+    cp -a /opt/upscale-models/. /opt/realesrgan/models/; \
+    curl -fL --retry 4 --retry-delay 3 \
+        "https://raw.githubusercontent.com/upscayl/custom-models/main/models/RealESRGAN_General_x4_v3.param" \
+        -o /opt/realesrgan/models/realesr-general-x4v3.param; \
+    curl -fL --retry 4 --retry-delay 3 \
+        "https://raw.githubusercontent.com/upscayl/custom-models/main/models/RealESRGAN_General_x4_v3.bin" \
+        -o /opt/realesrgan/models/realesr-general-x4v3.bin; \
+    test -s /opt/realesrgan/models/realesrgan-x2plus.param; \
+    test -s /opt/realesrgan/models/realesr-general-x4v3.param
 
 COPY app ./app
 COPY docker ./docker

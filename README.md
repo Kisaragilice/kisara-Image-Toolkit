@@ -26,12 +26,15 @@ di server FastAPI + RQ milikmu sendiri.
 | Browser editing | Crop, rotate, flip, brightness, contrast, saturation, exposure, hue, temperature, blur, grayscale, sepia, invert, pixelate, vignette | Browser Canvas / Web Worker |
 | Server CPU | Compress, resize, convert, grayscale, histogram equalize (CLAHE), denoise (non-local means), threshold (Otsu/fixed/adaptive), sharpen (unsharp mask) | FastAPI + RQ `cpu` worker, OpenCV + Pillow |
 | Server AI background removal | Transparent PNG/WebP cutouts with guided-filter edge refinement, boundary detail pass, despeckle, hole-fill and edge colour decontamination | RQ `gpu` worker, BiRefNet full via vision.cpp Vulkan (ISNet NCNN CPU fallback) |
-| Server GPU | Real-ESRGAN NCNN Vulkan 2x / 4x upscaling | RQ `gpu` worker, `realesrgan-ncnn-vulkan` |
+| Server GPU | Real-ESRGAN NCNN Vulkan 2x / 4x upscaling | RQ `gpu` worker, `upscayl-bin` |
 | Browser AI (kept for offline/private use) | Local color cutout and on-device AI cutout (`@imgly/background-removal`) | Browser WebGPU/WASM |
 | Workflow | Drag and drop, paste, multi-image queue, batch ZIP, before/after slider, dark/light theme, progress and cancel, temporary files | Browser + server |
 
-There are **no mock buttons** and **no fake upscaler**. The 2x option runs the real 4x
-Real-ESRGAN network and then performs an exact LANCZOS downscale to 2x.
+There are **no mock buttons** and **no fake upscaler**. Auto mode runs the native
+Real-ESRGAN `x2plus` model for 2x and `x4plus` for 4x, so a 2x request does not
+compute a 4x image only to throw three quarters of it away. The conservative 2x
+output gets a mild unsharp mask (`UPSCALER_SHARPEN=0.3`) to restore perceived
+detail without obvious halos.
 
 ### Architecture
 
@@ -186,12 +189,14 @@ Copy `.env.example` to `.env`. The most important values:
 | `MAX_QUEUE_JOBS` | `40` | Per-queue backpressure limit |
 | `UPSCALER_DEVICE` | `auto` | `auto`, `gpu` or `cpu` |
 | `UPSCALER_CPU_FALLBACK` | `true` | Retry on lavapipe when the GPU path fails |
-| `REALESRGAN_MODEL` | `realesrgan-x4plus` | Default model |
-| `REALESRGAN_TILE` | `256` | Default tile size to control VRAM |
-| `REALESRGAN_MAX_TILE` | `256` | Safe tile cap; larger requested tiles are clamped and retried smaller on GPU |
-| `REALESRGAN_THREADS` | `2:2:2` | NCNN load/proc/save threads |
+| `REALESRGAN_MODEL` | `auto` | `auto` selects `realesrgan-x2plus` for 2x and `realesrgan-x4plus` for 4x |
+| `REALESRGAN_TILE` | `384` | Default tile size to control VRAM |
+| `REALESRGAN_MAX_TILE` | `384` | Safe tile cap; larger requested tiles are clamped and retried smaller on GPU |
+| `REALESRGAN_THREADS` | `2:4:2` | NCNN load/proc/save threads |
 | `UPSCALER_MAX_INPUT_PIXELS` | `16000000` | AI input pixel limit |
 | `UPSCALER_MAX_INPUT_SIDE` | `4096` | AI input longest-side limit |
+| `UPSCALER_MAX_OUTPUT_PIXELS` | `64000000` | Reject results above this many pixels |
+| `UPSCALER_SHARPEN` | `0.3` | Mild unsharp mask applied to the native 2x output (`0` disables) |
 | `REMOVAL_MODEL` | `isnet-general-use` | Background-removal model converted to NCNN at build time (`isnet-general-use`, `u2net`, `u2netp`) |
 | `REMOVAL_DEVICE` | `auto` | `auto` (hardware Vulkan when available), `vulkan`, or `cpu` |
 | `REMOVAL_THREADS` | `4` | NCNN CPU threads for the fallback path |
@@ -261,8 +266,10 @@ rq worker gpu --url redis://127.0.0.1:6379/0
 ```
 
 Real-ESRGAN inference needs the binary and models. The easiest development path is to use the
-Docker image, or point `REALESRGAN_BINARY` and `REALESRGAN_MODELS_DIR` at a local release and
-model directory. Without a Vulkan device, set `UPSCALER_DEVICE=cpu` and install Mesa lavapipe.
+Docker image, or point `REALESRGAN_BINARY` and `REALESRGAN_MODELS_DIR` at a local `upscayl-bin`
+release and model directory. Without a Vulkan device, set `UPSCALER_DEVICE=cpu` and install Mesa
+lavapipe. The backend image converts the official `RealESRGAN_x2plus` checkpoint to NCNN at build
+time; the compact `realesr-general-x4v3` model is also available as a faster, lower-VRAM option.
 
 ### Tests and quality gates
 
@@ -304,7 +311,7 @@ The repository currently passes:
 
 - The backend now validates the raw Real-ESRGAN output. A near-uniform result is treated as a
   failed GPU render and retried with the CPU Vulkan fallback (`UPSCALER_CPU_FALLBACK=true`).
-- Check `docker compose logs worker-gpu` for `realesrgan-ncnn-vulkan` errors or Vulkan device
+- Check `docker compose logs worker-gpu` for `upscayl-bin` errors or Vulkan device
   loss. Confirm `gpu_available=true` and the expected Radeon device in `/api/health`.
 - If the GPU path keeps failing, set `UPSCALER_DEVICE=cpu` to force the real neural network on
   Mesa lavapipe while you fix the driver.
@@ -431,8 +438,10 @@ sendiri:
   drag-and-drop dan paste.
 - **Server CPU:** compress, resize, convert, grayscale, histogram equalization (CLAHE),
   denoise, thresholding, sharpening, serta background removal AI (U^2-Net) dengan output PNG/WebP transparan.
-- **Server GPU:** upscaling Real-ESRGAN NCNN Vulkan 2x/4x yang asli. Jika GPU tidak tersedia,
-  jaringan yang sama dijalankan lewat Mesa lavapipe (Vulkan CPU). Tidak ada upscaler palsu.
+- **Server GPU:** upscaling Real-ESRGAN NCNN Vulkan 2x/4x yang asli. Mode auto memakai
+  model 2x native (`x2plus`) untuk 2x dan `x4plus` untuk 4x, jadi permintaan 2x tidak
+  menghitung gambar 4x lalu membuang 75%-nya. Jika GPU tidak tersedia, jaringan yang sama
+  dijalankan lewat Mesa lavapipe (Vulkan CPU). Tidak ada upscaler palsu.
 - **UI:** kategori tools, tema gelap/terang, progres, pembatalan, unduh hasil, notifikasi
   status, dan batch ZIP.
 - **Privasi:** tidak ada akun, riwayat gambar permanen, atau penyimpanan gambar pengguna.
@@ -471,8 +480,9 @@ server CPU-only, server AMD, atau mesin tanpa NVIDIA Container Toolkit. Jika tid
 Real-ESRGAN memakai Mesa lavapipe (Vulkan CPU). AI upscaling tetap asli, tetapi jauh lebih
 lambat.
 
-Image backend mengunduh rilis resmi Real-ESRGAN saat build; worker GPU menyalin model ke
-volume persisten saat pertama kali start.
+Image backend mengunduh rilis resmi Real-ESRGAN dan `upscayl-bin` saat build, lalu mengonversi
+model 2x native ke NCNN di tahap build. Worker GPU menyalin model ke volume persisten saat
+pertama kali start (model baru ditambahkan tanpa menimpa model milik pengguna).
 
 ### Menjalankan dengan GPU NVIDIA
 
@@ -535,11 +545,14 @@ Salin `.env.example` menjadi `.env`. Variabel utama:
 | `MAX_QUEUE_JOBS` | `40` | Batas antrean per queue |
 | `UPSCALER_DEVICE` | `auto` | `auto`, `gpu`, atau `cpu` |
 | `UPSCALER_CPU_FALLBACK` | `true` | Fallback ke lavapipe jika GPU gagal |
-| `REALESRGAN_TILE` | `256` | Ukuran tile default untuk mengontrol VRAM |
-| `REALESRGAN_MAX_TILE` | `256` | Batas tile aman; permintaan lebih besar di-clamp dan dicoba ulang di GPU dengan tile lebih kecil |
-| `REALESRGAN_THREADS` | `2:2:2` | Thread NCNN load/proses/simpan |
+| `REALESRGAN_MODEL` | `auto` | `auto` memakai `realesrgan-x2plus` untuk 2x dan `realesrgan-x4plus` untuk 4x |
+| `REALESRGAN_TILE` | `384` | Ukuran tile default untuk mengontrol VRAM |
+| `REALESRGAN_MAX_TILE` | `384` | Batas tile aman; permintaan lebih besar di-clamp dan dicoba ulang di GPU dengan tile lebih kecil |
+| `REALESRGAN_THREADS` | `2:4:2` | Thread NCNN load/proses/simpan |
 | `UPSCALER_MAX_INPUT_PIXELS` | `16000000` | Batas piksel input AI |
 | `UPSCALER_MAX_INPUT_SIDE` | `4096` | Batas sisi input AI |
+| `UPSCALER_MAX_OUTPUT_PIXELS` | `64000000` | Tolak hasil di atas jumlah piksel ini |
+| `UPSCALER_SHARPEN` | `0.3` | Unsharp mask ringan untuk output 2x native (`0` mematikan) |
 
 ### API
 

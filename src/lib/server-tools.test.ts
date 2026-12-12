@@ -96,7 +96,7 @@ describe('buildServerOptions', () => {
       format: 'png',
       quality: 90,
       scale: 4,
-      model: 'realesrgan-x4plus',
+      model: 'auto',
       tile: 512,
     })
   })

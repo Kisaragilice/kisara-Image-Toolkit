@@ -1636,11 +1636,11 @@ function UpscaleSettings({ options, health, healthError, phase, progress, stage,
     </div>
     <label className="field-label" htmlFor="upscale-model">{t('model')}</label>
     <select className="text-input server-select" id="upscale-model" value={options.upscaleModel} onChange={(event) => onOptionsChange({ upscaleModel: event.target.value })}>
-      {models.map((model) => <option key={model} value={model}>{model}</option>)}
+      {models.map((model) => <option key={model} value={model}>{model === 'auto' ? 'Auto · 2× x2plus / 4× x4plus' : model}</option>)}
     </select>
     <div className="setting-divider" />
     <span className="field-label">{t('tileSize')}</span>
-    <div className="preset-options"><button className={options.upscaleTile === 0 ? 'is-selected' : ''} type="button" onClick={() => onOptionsChange({ upscaleTile: 0 })}>Auto</button><button className={options.upscaleTile === 256 ? 'is-selected' : ''} type="button" onClick={() => onOptionsChange({ upscaleTile: 256 })}>256</button><button className={options.upscaleTile === 512 ? 'is-selected' : ''} type="button" onClick={() => onOptionsChange({ upscaleTile: 512 })}>512</button></div>
+    <div className="preset-options"><button className={options.upscaleTile === 0 ? 'is-selected' : ''} type="button" onClick={() => onOptionsChange({ upscaleTile: 0 })}>Auto</button><button className={options.upscaleTile === 256 ? 'is-selected' : ''} type="button" onClick={() => onOptionsChange({ upscaleTile: 256 })}>256</button><button className={options.upscaleTile === 384 ? 'is-selected' : ''} type="button" onClick={() => onOptionsChange({ upscaleTile: 384 })}>384</button><button className={options.upscaleTile === 512 ? 'is-selected' : ''} type="button" onClick={() => onOptionsChange({ upscaleTile: 512 })}>512</button></div>
     <div className="setting-divider" />
     <span className="field-label">{t('outputFormat')}</span>
     <div className="preset-options preset-pixels">{(['png', 'jpeg', 'webp'] as const).map((format) => <button key={format} className={options.upscaleFormat === format ? 'is-selected' : ''} type="button" onClick={() => onOptionsChange({ upscaleFormat: format })}>{format.toUpperCase()}</button>)}</div>

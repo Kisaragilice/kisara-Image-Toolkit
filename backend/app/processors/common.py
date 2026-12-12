@@ -137,7 +137,15 @@ def save_array(
         image = Image.fromarray(rgb, mode="RGB")
 
     if output_format == "png":
-        image.save(path, format="PNG", optimize=True)
+        # ``optimize=True`` makes Pillow try every PNG filter and max zlib
+        # compression. On a 12MP photo that costs ~37s and saves only ~6% of
+        # the file size, which is a bad trade for an interactive toolkit.
+        # Keep it for small images, stream large ones at the normal level.
+        large = rgb.shape[0] * rgb.shape[1] > 2_000_000
+        if large:
+            image.save(path, format="PNG", compress_level=6)
+        else:
+            image.save(path, format="PNG", optimize=True)
     elif output_format == "webp":
         image.save(path, format="WEBP", quality=quality, method=6)
     elif output_format == "avif":

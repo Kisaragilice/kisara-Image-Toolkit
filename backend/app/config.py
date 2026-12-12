@@ -49,16 +49,18 @@ class Settings:
     gpu_job_timeout: int = 3600
     cors_origins: tuple[str, ...] = field(default_factory=tuple)
 
-    upscaler_binary: Path = Path("/opt/realesrgan/realesrgan-ncnn-vulkan")
+    upscaler_binary: Path = Path("/opt/upscayl/upscayl-bin")
     upscaler_models_dir: Path = Path("/models")
-    upscaler_model: str = "realesrgan-x4plus"
-    upscaler_tile: int = 256
-    upscaler_max_tile: int = 256
-    upscaler_threads: str = "2:2:2"
+    upscaler_model: str = "auto"
+    upscaler_tile: int = 384
+    upscaler_max_tile: int = 384
+    upscaler_threads: str = "2:4:2"
     upscaler_device: str = "auto"
     upscaler_cpu_fallback: bool = True
     upscaler_max_input_pixels: int = 16_000_000
     upscaler_max_input_side: int = 4096
+    upscaler_max_output_pixels: int = 64_000_000
+    upscaler_sharpen: float = 0.3
     removal_model: str = "isnet-general-use"
     removal_device: str = "auto"
     removal_threads: int = 4
@@ -110,17 +112,21 @@ def get_settings() -> Settings:
         gpu_job_timeout=_env_int("GPU_JOB_TIMEOUT_SECONDS", 3600),
         cors_origins=origins,
         upscaler_binary=Path(
-            os.getenv("REALESRGAN_BINARY", "/opt/realesrgan/realesrgan-ncnn-vulkan")
+            os.getenv("REALESRGAN_BINARY", "/opt/upscayl/upscayl-bin")
         ),
         upscaler_models_dir=Path(os.getenv("REALESRGAN_MODELS_DIR", "/models")),
-        upscaler_model=os.getenv("REALESRGAN_MODEL", "realesrgan-x4plus"),
-        upscaler_tile=_env_int("REALESRGAN_TILE", 256),
-        upscaler_max_tile=_env_int("REALESRGAN_MAX_TILE", 256),
-        upscaler_threads=os.getenv("REALESRGAN_THREADS", "2:2:2"),
+        upscaler_model=os.getenv("REALESRGAN_MODEL", "auto"),
+        upscaler_tile=_env_int("REALESRGAN_TILE", 384),
+        upscaler_max_tile=_env_int("REALESRGAN_MAX_TILE", 384),
+        upscaler_threads=os.getenv("REALESRGAN_THREADS", "2:4:2"),
         upscaler_device=os.getenv("UPSCALER_DEVICE", "auto").strip().lower(),
         upscaler_cpu_fallback=_env_bool("UPSCALER_CPU_FALLBACK", True),
         upscaler_max_input_pixels=_env_int("UPSCALER_MAX_INPUT_PIXELS", 16_000_000),
         upscaler_max_input_side=_env_int("UPSCALER_MAX_INPUT_SIDE", 4096),
+        upscaler_max_output_pixels=_env_int(
+            "UPSCALER_MAX_OUTPUT_PIXELS", 64_000_000
+        ),
+        upscaler_sharpen=_env_float("UPSCALER_SHARPEN", 0.3),
         removal_model=os.getenv("REMOVAL_MODEL", "isnet-general-use"),
         removal_device=os.getenv("REMOVAL_DEVICE", "auto").strip().lower(),
         removal_threads=_env_int("REMOVAL_THREADS", 4),
