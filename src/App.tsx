@@ -47,6 +47,7 @@ import {
   requiresManualTrigger,
   type ServerToolOptions,
 } from './lib/server-tools'
+import { isToolEnabled, isToolSectionEnabled } from './lib/features'
 
 type IconName =
   | 'arrow'
@@ -313,6 +314,11 @@ function App() {
   const [activeId, setActiveId] = useState<string | null>(null)
   const [infoPage, setInfoPage] = useState<'features' | 'privacy' | null>(getInfoPage)
   const [activeTool, setActiveTool] = useState('compress')
+  const selectTool = useCallback((id: string) => {
+    const tool = tools.find((item) => item.id === id)
+    if (!tool || !isToolEnabled(tool)) return
+    setActiveTool(id)
+  }, [])
   const [error, setError] = useState('')
   const [isDragging, setIsDragging] = useState(false)
   const [zoom, setZoom] = useState(1)
@@ -667,7 +673,8 @@ function App() {
       imagesRef.current = nextImages
       setImages(nextImages)
       setActiveId(nextImages[project.activeImageIndex].id)
-      setActiveTool(project.activeTool)
+      const restoredTool = tools.find((item) => item.id === project.activeTool)
+      setActiveTool(restoredTool && isToolEnabled(restoredTool) ? project.activeTool : 'compress')
       setProjectName(project.projectName || 'untitled-project')
       setSettingsHistory({ past: [], future: [] })
       setProcessedUrl(null)
@@ -1123,7 +1130,7 @@ function App() {
     onRotationChange={(rotation) => updateSettings({ rotation })}
     onDimensionChange={updateDimension}
     onSelectImage={setActiveId}
-    onSelectTool={setActiveTool}
+    onSelectTool={selectTool}
     onBase64Import={importBase64}
     onZoomChange={setZoom}
     onCanvasSample={sampleColor}
@@ -1211,6 +1218,19 @@ function Landing(props: UploadProps) {
 function InfoPage({ page }: { page: 'features' | 'privacy' }) {
   const { t } = useI18n()
   const isFeatures = page === 'features'
+  const allFeatureCards: Array<{ title: string; text: string; icon: IconName; section?: string }> = [
+    { title: 'featureCore', text: 'featureCoreText', icon: 'expand' },
+    { title: 'featureEdit', text: 'featureEditText', icon: 'sun' },
+    { title: 'featureAdvanced', text: 'featureAdvancedText', icon: 'layers', section: 'Advanced' },
+    { title: 'featureSocial', text: 'featureSocialText', icon: 'globe', section: 'Social / Web' },
+    { title: 'featureBatch', text: 'featureBatchText', icon: 'layers' },
+    { title: 'featureAi', text: 'featureAiText', icon: 'wand' },
+    { title: 'featureOffline', text: 'featureOfflineText', icon: 'lock' },
+    { title: 'featureProjects', text: 'featureProjectsText', icon: 'folder' },
+    { title: 'featurePrivacy', text: 'featurePrivacyText', icon: 'shield' },
+    { title: 'featureFree', text: 'featureFreeText', icon: 'check' },
+  ]
+  const featureCards = allFeatureCards.filter((card) => !card.section || isToolSectionEnabled(card.section))
   return <main className="info-page">
     <header className="landing-nav info-nav">
       <Logo />
@@ -1228,16 +1248,7 @@ function InfoPage({ page }: { page: 'features' | 'privacy' }) {
       <p className="info-lead">{isFeatures ? t('featuresLead') : t('privacyLead')}</p>
     </section>
     {isFeatures ? <section className="info-grid" aria-label="Kisara features">
-      <InfoCard index="01" title={t('featureCore')} text={t('featureCoreText')} icon="expand" />
-      <InfoCard index="02" title={t('featureEdit')} text={t('featureEditText')} icon="sun" />
-      <InfoCard index="03" title={t('featureAdvanced')} text={t('featureAdvancedText')} icon="layers" />
-      <InfoCard index="04" title={t('featureSocial')} text={t('featureSocialText')} icon="globe" />
-      <InfoCard index="05" title={t('featureBatch')} text={t('featureBatchText')} icon="layers" />
-       <InfoCard index="06" title={t('featureAi')} text={t('featureAiText')} icon="wand" />
-       <InfoCard index="07" title={t('featureOffline')} text={t('featureOfflineText')} icon="lock" />
-       <InfoCard index="08" title={t('featureProjects')} text={t('featureProjectsText')} icon="folder" />
-       <InfoCard index="09" title={t('featurePrivacy')} text={t('featurePrivacyText')} icon="shield" />
-       <InfoCard index="10" title={t('featureFree')} text={t('featureFreeText')} icon="check" />
+      {featureCards.map((card, index) => <InfoCard key={card.title} index={String(index + 1).padStart(2, '0')} title={t(card.title)} text={t(card.text)} icon={card.icon} />)}
     </section> : <section className="privacy-content" aria-label="Kisara privacy policy">
       <div className="privacy-statement"><span className="privacy-mark"><Icon name="lock" size={22} /></span><div><p className="section-kicker">{t('privacyShort')}</p><h2>{t('privacyShortTitle')}</h2><p>{t('privacyShortText')}</p></div></div>
        <div className="privacy-columns"><div><p className="section-kicker">{t('whatKisaraDoes')}</p><ul><li>{t('privacyDoes1')}</li><li>{t('privacyDoes2')}</li><li>{t('privacyDoes3')}</li><li>{t('privacyDoes4')}</li><li>{t('privacyDoes5')}</li></ul></div><div><p className="section-kicker">{t('whatKisaraDoesNot')}</p><ul><li>{t('privacyNot1')}</li><li>{t('privacyNot2')}</li><li>{t('privacyNot3')}</li><li>{t('privacyNot4')}</li></ul></div></div>
@@ -1321,8 +1332,9 @@ type WorkspaceProps = {
 
 function Workspace({ images, activeImage, activeTool, analysis, base64Data, batchError, batchItems, batchProcessing, batchProgress, canRedo, canUndo, comparison, error, exportName, fileInput, projectInput, isProcessing, outputBlob, processedUrl, processingError, mlProgress, mlStage, pickedColor, projectName, settings, zoom, effectiveDimensions, effectiveMimeType, serverPhase, serverProgress, serverStage, serverError, serverHealth, serverHealthError, serverOptions, onServerOptionChange, onUpscale, onCancelServer, onComparisonChange, onColorPick, onCropAspectChange, onCropChange, onDimensionChange, onCancelBatch, onExport, onExportFavicon, onExportIco, onExportBatch, onSaveProject, onExportNameChange, onFileChange, onProjectFileChange, onReset, onRedo, onScaleChange, onSettingsChange, onRotationChange, onSelectImage, onSelectTool, onSmartOptimize, onUndo, onBase64Import, onZoomChange, onCanvasSample }: WorkspaceProps) {
   const { t } = useI18n()
-  const currentTool = tools.find((tool) => tool.id === activeTool) ?? tools[0]
-  const sections = [...new Set(tools.map((tool) => tool.section))]
+  const enabledTools = tools.filter(isToolEnabled)
+  const currentTool = enabledTools.find((tool) => tool.id === activeTool) ?? enabledTools[0]
+  const sections = [...new Set(enabledTools.map((tool) => tool.section))]
   const [collapsedSections, setCollapsedSections] = useState<Record<string, boolean>>({})
   const translationKey = (value: string) => value === 'Social / Web' ? 'socialWeb' : value.toLowerCase().replace(/[- ]([a-z])/g, (_, letter: string) => letter.toUpperCase()).replace('/', '')
   const previewUrl = activeTool === 'crop' ? activeImage.url : processedUrl ?? activeImage.url
@@ -1353,7 +1365,7 @@ function Workspace({ images, activeImage, activeTool, analysis, base64Data, batc
       <aside className="tool-sidebar" aria-label="Image tools">
         <div className="sidebar-label">{t('tools')}</div>
           {sections.map((section) => {
-            const sectionTools = tools.filter((tool) => tool.section === section)
+            const sectionTools = enabledTools.filter((tool) => tool.section === section)
             const collapsed = collapsedSections[section] ?? false
             const meta = sectionMeta[section]
             return <div className={`tool-group ${collapsed ? 'is-collapsed' : ''}`} key={section}>
